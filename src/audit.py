@@ -29,3 +29,21 @@ def audit(df: pd.DataFrame, name: str) -> None:
     print(column_profile(df).to_string())
     print(f"full-row duplicates: {int(df.duplicated().sum()):,}\n")
 
+
+def overview(tables: dict[str, pd.DataFrame], keys: dict[str, list[str]], date_cols: dict[str, list[str]]) -> pd.DataFrame:
+    """One row per table: size, memory, declared key, key uniqueness and date span."""
+    out = []
+    for name, df in tables.items():
+        key = [k for k in keys.get(name, []) if k in df.columns]
+        dates = [c for c in date_cols.get(name, []) if c in df.columns]
+        out.append({
+            "table": name,
+            "rows": len(df),
+            "columns": df.shape[1],
+            "memory_MB": round(df.memory_usage(deep=True).sum() / 1e6, 1),
+            "assumed_key": " + ".join(key) if key else "-",
+            "key_is_unique": (not df.duplicated(key).any()) if key else None,
+            "date_from": min(df[c].min() for c in dates) if dates else None,
+            "date_to": max(df[c].max() for c in dates) if dates else None,
+        })
+    return pd.DataFrame(out).set_index("table")
