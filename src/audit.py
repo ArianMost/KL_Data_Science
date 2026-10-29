@@ -97,11 +97,19 @@ def overview(tables: dict[str, pd.DataFrame], keys: dict[str, list[str]], date_c
     return pd.DataFrame(out).set_index("table")
 
 
+def _prev_max_end(d: pd.DataFrame, keys: list[str], end: str) -> pd.Series:
+    """Latest end among ALL earlier ranges of the same key (d sorted by key + start).
+
+    Comparing only with the immediately previous row misses overlaps with an earlier, longer range.
+    """
+    g = [d[k] for k in keys]
+    return d[end].fillna(_FAR).groupby(g).cummax().groupby(g).shift()
+
+
 def overlap_mask(df: pd.DataFrame, keys: list[str], start: str, end: str) -> pd.Series:
     """True for rows whose [start, end] range overlaps the previous range of the same keys."""
     d = df.sort_values(keys + [start])
-    prev_end = d[end].fillna(_FAR).groupby([d[k] for k in keys]).shift()
-    return (d[start] <= prev_end).reindex(df.index)
+    return (d[start] <= _prev_max_end(d, keys, end)).reindex(df.index)
 
 
 def classify_overlaps(df: pd.DataFrame, keys: list[str], start: str, end: str, price: str) -> pd.Series:
@@ -109,7 +117,7 @@ def classify_overlaps(df: pd.DataFrame, keys: list[str], start: str, end: str, p
     d = df.sort_values(keys + [start]).copy()
     d["_end"] = d[end].fillna(_FAR)
     g = d.groupby(keys)
-    prev_end, prev_start, prev_price = g["_end"].shift(), g[start].shift(), g[price].shift()
+    prev_end, prev_start, prev_price = _prev_max_end(d, keys, end), g[start].shift(), g[price].shift()
     ov = d[start] <= prev_end
     cats = pd.Series("no overlap", index=d.index)
     same_range = (d[start] == prev_start) & (d["_end"] == prev_end)
