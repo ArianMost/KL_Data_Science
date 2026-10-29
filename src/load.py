@@ -18,10 +18,9 @@ DATE_COLS = {
     "sales": ["BON_DATE"],
 }
 
-# Known naming issues in the raw files. Applied only if the column exists.
+# Known naming issue in the raw files. Applied only if the column exists.
 RENAMES = {
-    "CURRENY": "CURRENCY",  # typo in the raw `prices` table
-    "UNIT_ID": "UNIT",      # `sales` unit column; one name is used everywhere downstream
+    "UNIT_ID": "UNIT",  # `sales` unit column; one name is used everywhere downstream
 }
 
 
