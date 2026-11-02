@@ -134,6 +134,17 @@ def store_features(x: pd.DataFrame, d: pd.DataFrame | None = None) -> pd.DataFra
     return F
 
 
+def drop_short_history(F: pd.DataFrame, min_days: int = 730, col: str = "N_DAYS") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split a feature table into stores with enough history and the ones set aside.
+
+    Seasonality needs each month more than once and trend needs 2+ years, so a store with a short history
+    would be clustered on unreliable features (and could form a 'short history' cluster, not a behaviour cluster).
+    Returns (kept, set_aside).
+    """
+    keep = F[col] >= min_days
+    return F[keep].reset_index(drop=True), F[~keep].reset_index(drop=True)
+
+
 # ----------------------------------------------------------------------------- selection and scaling
 @dataclass
 class Prepared:
