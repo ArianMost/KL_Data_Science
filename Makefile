@@ -30,7 +30,7 @@ install-dev: ## Add pytest and ruff
 	$(BIN)/pip install -e ".[dev]"
 
 download: ## Download raw data into data/raw (needs DATA_URL=...)
-	@test -n "$(DATA_URL)" || (echo "Set DATA_URL, e.g. make download DATA_URL=https://..." && exit 1)
+	@test -n "$(DATA_URL)" || (echo "Set DATA_URL, e.g. make download DATA_URAL=https://..." && exit 1)
 	mkdir -p $(RAW)
 	curl -fL "$(DATA_URL)" -o $(RAW)/download.tmp
 	@if file $(RAW)/download.tmp | grep -qi zip; then \

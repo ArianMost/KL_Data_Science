@@ -15,6 +15,7 @@ dependencies = [
     "matplotlib>=3.8",
     "seaborn>=0.13",
     "scipy>=1.11",
+    "scikit-learn>=1.4",
 ]
 
 [project.optional-dependencies]
@@ -24,10 +25,12 @@ notebook = [
 ]
 # Later weeks: uncomment or install as needed
 ml = [
-    "scikit-learn>=1.4",
-    "scipy>=1.11",
     "statsmodels>=0.14",
     "lightgbm>=4.3",
+]
+app = [
+    "streamlit>=1.40",
+    "plotly>=5.20",
 ]
 dev = [
     "pytest>=8.0",
@@ -44,3 +47,4 @@ target-version = "py310"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
