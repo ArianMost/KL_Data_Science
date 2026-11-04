@@ -23,11 +23,11 @@ FEATURE_HELP = {
     "SEAS_COS": "season phase, cosine of the peak month (first yearly harmonic, with strength)",
     "SEAS_SIN": "season phase, sine of the peak month (first yearly harmonic, with strength)",
     "WEEKDAY_AMP": "how much demand varies between weekdays (std of the weekday index)",
-    "NOISE": "day-to-day noise around the 4-week running median",
+    "NOISE": "day-to-day noise around the 4-week running median, after removing the weekday pattern",
     "TREND": "yearly relative change after removing the seasonal pattern",
     "ZERO_SHARE": "share of open, listed days with zero recorded sales (intermittency)",
     "PROMO_SHARE": "share of days on a real promotion",
-    "PROMO_UPLIFT": "log of demand on promotion days vs the same store-article's other days",
+    "PROMO_UPLIFT": "log of demand on promotion days vs the same store-article's non-promotion days of the same month",
     "SIZE_INDEX": "log of average relative sales; 0 = chain average (store level only)",
 }
 
@@ -52,8 +52,10 @@ def ts_features(s: pd.Series) -> dict:
     wd = s.groupby(s.index.dayofweek).mean()
     if len(wd) == 7 and wd.mean() > 0:
         out["WEEKDAY_AMP"] = float((wd / wd.mean()).std())
-    # --- noise around a 4-week running median
-    d = s.asfreq("D")
+    # --- noise around a 4-week running median, AFTER removing the weekday pattern (so it does not repeat WEEKDAY_AMP)
+    wdi = (wd / wd.mean()) if len(wd) == 7 and wd.mean() > 0 else pd.Series(1.0, index=range(7))
+    wdi = wdi.where(wdi > 0, 1.0)
+    d = (s / wdi.reindex(s.index.dayofweek).to_numpy()).asfreq("D")
     rm = d.rolling(29, center=True, min_periods=15).median()
     r = ((d - rm) / rm).where(rm > 0).replace([np.inf, -np.inf], np.nan).clip(-1, 5).dropna()
     if len(r) > 30:
@@ -72,14 +74,17 @@ def ts_features(s: pd.Series) -> dict:
 def promo_features(x: pd.DataFrame, by: str) -> pd.DataFrame:
     """PROMO_SHARE and PROMO_UPLIFT per `by` (ARTICLE_ID or STORE_ID).
 
-    Uplift = log(mean demand on promotion days / mean demand on the same store-article's other days).
-    Groups without any promotion get share 0 and uplift 0 (no evidence, treated as neutral).
+    Uplift = log(demand on a promotion day / mean demand of the SAME store-article in the SAME month without
+    promotion), averaged. The same-month baseline keeps the season out of the uplift: seasonal articles are
+    promoted in season, and a whole-year baseline would turn the season into 'promotion response'.
+    Groups without any comparable promotion get uplift 0 (no evidence, treated as neutral).
     """
     promo = x["IS_PROMO"] & ~x["IS_PROMO_NOT_CHEAPER"]
     key = ["STORE_ID", "ARTICLE_ID"]
-    t = x[key + ["QUANTITY"]].assign(PROMO=promo.to_numpy())
-    base = t[~t["PROMO"]].groupby(key, observed=True)["QUANTITY"].mean().rename("BASE")
-    p = t[t["PROMO"]].join(base, on=key)
+    t = x[key + ["DATE", "QUANTITY"]].assign(PROMO=promo.to_numpy())
+    t["YM"] = t["DATE"].dt.year * 100 + t["DATE"].dt.month
+    base = t[~t["PROMO"]].groupby(key + ["YM"], observed=True)["QUANTITY"].mean().rename("BASE")
+    p = t[t["PROMO"]].join(base, on=key + ["YM"])
     p = p[p["BASE"] > 0]
     p["RATIO"] = p["QUANTITY"] / p["BASE"]
     per = p.groupby(key, observed=True)["RATIO"].mean().reset_index()
@@ -156,14 +161,15 @@ class Prepared:
 
 
 def prepare_matrix(F: pd.DataFrame, features: list[str], id_col: str, corr_threshold: float = 0.85,
-                   log_cols: tuple = (), ) -> Prepared:
+                   log_cols: tuple = (), prefer_keep: tuple = ()) -> Prepared:
     """Transform, drop redundant features, scale.
 
     1. log1p on skewed, non-negative columns (`log_cols`)
     2. missing values -> column median (rare; a short series gives NaN)
     3. constant columns are dropped
     4. of every pair with |r| > threshold the feature that is more correlated with the rest is dropped
-       (redundant features double-count one behaviour and distort the distance)
+       (redundant features double-count one behaviour and distort the distance); features in `prefer_keep`
+       (the core behaviours) are kept when their partner is not one of them
     5. z-score (mean 0, std 1): K-Means and GMM both use distances/variances, so scale decides the result
     """
     X = F.set_index(id_col)[features].astype(float).copy()
@@ -187,6 +193,8 @@ def prepare_matrix(F: pd.DataFrame, features: list[str], id_col: str, corr_thres
         ca, cb = C.columns[a], C.columns[b]
         drop = ca if M[a].mean() >= M[b].mean() else cb
         keep = cb if drop == ca else ca
+        if drop in prefer_keep and keep not in prefer_keep:
+            drop, keep = keep, drop
         dropped[drop] = ("correlated", keep, float(r))
         X = X.drop(columns=drop)
     Z = (X - X.mean()) / X.std(ddof=0)
