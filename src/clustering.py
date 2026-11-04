@@ -44,3 +44,15 @@ def kmeans_sweep(Z: pd.DataFrame, ks=range(2, 9), n_boot: int = 20, seed: int = 
                      "davies_bouldin": davies_bouldin_score(X, lab) if ok else np.nan,
                      "stability": float(np.mean(ari))})
     return pd.DataFrame(rows)
+
+
+def elbow_k(sweep: pd.DataFrame) -> int:
+    """Elbow by the largest distance from the line between the first and last inertia point."""
+    k, y = sweep["k"].to_numpy(float), sweep["inertia"].to_numpy(float)
+    if len(k) < 3:
+        return int(k[0])
+    p1, p2 = np.array([k[0], y[0]]), np.array([k[-1], y[-1]])
+    v = (p2 - p1) / np.linalg.norm(p2 - p1)
+    pts = np.c_[k, y] - p1
+    dist = np.abs(pts[:, 0] * v[1] - pts[:, 1] * v[0])
+    return int(k[dist.argmax()])
