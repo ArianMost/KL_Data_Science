@@ -141,3 +141,44 @@ def plot_speed(df: pd.DataFrame):
     ax.legend()
     fig.tight_layout()
     return fig
+
+
+def plot_feature_demo(x: pd.DataFrame, articles: list[str], title: str = "Where the features come from: monthly and weekday index of two articles"):
+    """For each article: demand per month and per weekday as an index (1.0 = the article's own average)."""
+    from .plots import MONTHS, WEEKDAYS
+    fig, axes = plt.subplots(len(articles), 2, figsize=(11, 2.4 * len(articles)), squeeze=False)
+    for r, name in enumerate(articles):
+        s = x[x["ARTICLE_NAME"].astype(str) == name].groupby("DATE")["QUANTITY"].mean()
+        mi = s.groupby(s.index.month).mean().reindex(range(1, 13))
+        wi = s.groupby(s.index.dayofweek).mean().reindex(range(7))
+        mi, wi = mi / mi.mean(), wi / wi.mean()
+        axes[r, 0].bar(range(12), mi.to_numpy(), color=CAT[0], edgecolor=SURFACE)
+        axes[r, 0].set_xticks(range(12), MONTHS, fontsize=8)
+        axes[r, 1].bar(range(7), wi.to_numpy(), color=CAT[1], edgecolor=SURFACE)
+        axes[r, 1].set_xticks(range(7), WEEKDAYS, fontsize=8)
+        for c in (0, 1):
+            axes[r, c].axhline(1, color=INK2, lw=0.8)
+            axes[r, c].grid(axis="x", visible=False)
+        axes[r, 0].set_ylabel(str(name)[:18], fontsize=9)
+        axes[r, 0].set_title(f"months: std = {mi.std(ddof=0):.2f}  ->  SEAS_STRENGTH" if r == 0 else f"std = {mi.std(ddof=0):.2f}", fontsize=9, color=INK2)
+        axes[r, 1].set_title(f"weekdays: std = {wi.std(ddof=0):.2f}  ->  WEEKDAY_AMP" if r == 0 else f"std = {wi.std(ddof=0):.2f}", fontsize=9, color=INK2)
+    fig.suptitle(title, x=0.01, ha="left", fontsize=12, fontweight="bold")
+    fig.tight_layout()
+    return fig
+
+
+def plot_pca_variance(zs: dict, title: str = "How many dimensions do the scaled features really have?"):
+    """Cumulative explained variance of the principal components, one line per level."""
+    from sklearn.decomposition import PCA
+    fig, ax = plt.subplots(figsize=(6.8, 3.9))
+    for i, (name, Z) in enumerate(zs.items()):
+        v = np.cumsum(PCA().fit(Z.to_numpy()).explained_variance_ratio_)
+        ax.plot(range(1, len(v) + 1), v, marker="o", ms=4, lw=1.5, color=PALETTE[i], label=f"{name} ({Z.shape[0]} points, {Z.shape[1]} features)")
+    ax.axhline(0.8, color=INK2, lw=0.8, ls="--")
+    ax.set_xlabel("number of principal components")
+    ax.set_ylabel("cumulative share of variance")
+    ax.set_ylim(0, 1.02)
+    ax.legend(fontsize=8, loc="lower right")
+    ax.set_title(title)
+    fig.tight_layout()
+    return fig
