@@ -1,0 +1,46 @@
+"""Week 2, Parts 2 and 3: K-Means baseline, Gaussian mixture as the advanced algorithm, comparison, saving."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+from sklearn.metrics import (adjusted_rand_score, calinski_harabasz_score, davies_bouldin_score,
+                             normalized_mutual_info_score, silhouette_score)
+from sklearn.mixture import GaussianMixture
+
+SEED = 42
+
+
+# ----------------------------------------------------------------------------- K-Means
+def kmeans_sweep(Z: pd.DataFrame, ks=range(2, 9), n_boot: int = 20, seed: int = SEED) -> pd.DataFrame:
+    """K-Means for every k with four metrics and a stability score.
+
+    inertia            sum of squared distances to the own centre (falls with k; look for the elbow)
+    silhouette         -1..1, how much closer a point is to its own cluster than to the next one (higher = better)
+    calinski_harabasz  between / within cluster variance (higher = better)
+    davies_bouldin     average similarity of each cluster to its nearest one (lower = better)
+    stability          mean adjusted Rand index between the full fit and fits on 80% bootstrap-free subsamples
+    """
+    X = Z.to_numpy()
+    rng = np.random.default_rng(seed)
+    rows = []
+    for k in ks:
+        if k >= len(X):
+            break
+        km = KMeans(k, n_init=20, random_state=seed).fit(X)
+        lab = km.labels_
+        ok = len(set(lab)) > 1
+        ari = []
+        for _ in range(n_boot):
+            idx = rng.choice(len(X), int(0.8 * len(X)), replace=False)
+            sub = KMeans(k, n_init=5, random_state=int(rng.integers(1e6))).fit(X[idx]).labels_
+            ari.append(adjusted_rand_score(lab[idx], sub))
+        rows.append({"k": k, "inertia": km.inertia_,
+                     "silhouette": silhouette_score(X, lab) if ok else np.nan,
+                     "calinski_harabasz": calinski_harabasz_score(X, lab) if ok else np.nan,
+                     "davies_bouldin": davies_bouldin_score(X, lab) if ok else np.nan,
+                     "stability": float(np.mean(ari))})
+    return pd.DataFrame(rows)
