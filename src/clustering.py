@@ -67,8 +67,11 @@ def choose_k(sweep: pd.DataFrame, min_k: int = 3) -> int:
 def fit_kmeans(Z: pd.DataFrame, k: int, seed: int = SEED) -> np.ndarray:
     return KMeans(k, n_init=50, random_state=seed).fit_predict(Z.to_numpy())
 
-def relabel_by_size(labels) -> np.ndarray:
-    """Cluster 0 = largest, 1 = next, ... so that numbers are stable between runs."""
-    s = pd.Series(labels)
-    order = {old: new for new, old in enumerate(s.value_counts().index)}
-    return s.map(order).to_numpy()
+
+def quality(Z: pd.DataFrame, labels) -> dict:
+    lab = np.asarray(labels)
+    n = len(set(lab))
+    if n < 2 or n >= len(lab):
+        return {"clusters": n, "silhouette": np.nan, "davies_bouldin": np.nan}
+    return {"clusters": n, "silhouette": silhouette_score(Z.to_numpy(), lab),
+            "davies_bouldin": davies_bouldin_score(Z.to_numpy(), lab)}
