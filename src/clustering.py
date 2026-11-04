@@ -82,3 +82,10 @@ def quality(Z: pd.DataFrame, labels) -> dict:
         return {"clusters": n, "silhouette": np.nan, "davies_bouldin": np.nan}
     return {"clusters": n, "silhouette": silhouette_score(Z.to_numpy(), lab),
             "davies_bouldin": davies_bouldin_score(Z.to_numpy(), lab)}
+
+def cluster_profile(raw: pd.DataFrame, labels) -> pd.DataFrame:
+    """Mean of every feature per cluster, in z-score units of the whole population (0 = average)."""
+    z = (raw - raw.mean()) / raw.std(ddof=0)
+    g = z.assign(CLUSTER=np.asarray(labels)).groupby("CLUSTER").mean()
+    g.insert(0, "N", pd.Series(np.asarray(labels)).value_counts().sort_index())
+    return g
