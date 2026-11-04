@@ -68,6 +68,13 @@ def fit_kmeans(Z: pd.DataFrame, k: int, seed: int = SEED) -> np.ndarray:
     return KMeans(k, n_init=50, random_state=seed).fit_predict(Z.to_numpy())
 
 
+# ----------------------------------------------------------------------------- shared helpers
+def pca_2d(Z: pd.DataFrame, seed: int = SEED):
+    """First two principal components for plotting, and the share of variance they keep."""
+    p = PCA(2, random_state=seed).fit(Z.to_numpy())
+    return p.transform(Z.to_numpy()), p.explained_variance_ratio_, p
+
+
 def quality(Z: pd.DataFrame, labels) -> dict:
     lab = np.asarray(labels)
     n = len(set(lab))
