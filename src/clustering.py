@@ -67,3 +67,8 @@ def choose_k(sweep: pd.DataFrame, min_k: int = 3) -> int:
 def fit_kmeans(Z: pd.DataFrame, k: int, seed: int = SEED) -> np.ndarray:
     return KMeans(k, n_init=50, random_state=seed).fit_predict(Z.to_numpy())
 
+def relabel_by_size(labels) -> np.ndarray:
+    """Cluster 0 = largest, 1 = next, ... so that numbers are stable between runs."""
+    s = pd.Series(labels)
+    order = {old: new for new, old in enumerate(s.value_counts().index)}
+    return s.map(order).to_numpy()
