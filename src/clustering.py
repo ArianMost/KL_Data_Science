@@ -62,3 +62,8 @@ def choose_k(sweep: pd.DataFrame, min_k: int = 3) -> int:
     """Highest silhouette among k >= min_k (k = 2 usually wins by splitting 'big' from 'small', which says little)."""
     s = sweep[sweep["k"] >= min_k].dropna(subset=["silhouette"])
     return int(s.loc[s["silhouette"].idxmax(), "k"]) if len(s) else int(sweep["k"].iloc[0])
+
+
+def fit_kmeans(Z: pd.DataFrame, k: int, seed: int = SEED) -> np.ndarray:
+    return KMeans(k, n_init=50, random_state=seed).fit_predict(Z.to_numpy())
+
