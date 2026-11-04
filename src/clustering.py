@@ -56,3 +56,9 @@ def elbow_k(sweep: pd.DataFrame) -> int:
     pts = np.c_[k, y] - p1
     dist = np.abs(pts[:, 0] * v[1] - pts[:, 1] * v[0])
     return int(k[dist.argmax()])
+
+
+def choose_k(sweep: pd.DataFrame, min_k: int = 3) -> int:
+    """Highest silhouette among k >= min_k (k = 2 usually wins by splitting 'big' from 'small', which says little)."""
+    s = sweep[sweep["k"] >= min_k].dropna(subset=["silhouette"])
+    return int(s.loc[s["silhouette"].idxmax(), "k"]) if len(s) else int(sweep["k"].iloc[0])
