@@ -16,6 +16,8 @@ dependencies = [
     "seaborn>=0.13",
     "scipy>=1.11",
     "scikit-learn>=1.4",
+    "streamlit>=1.40",
+    "plotly>=5.20",
 ]
 
 [project.optional-dependencies]
