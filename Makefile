@@ -66,3 +66,6 @@ clean: ## Remove caches and build artifacts
 
 clean-data: ## Remove processed data (raw data is kept)
 	rm -rf $(PROC)/*
+
+app: ## Run the Week 2 Streamlit dashboard
+	$(BIN)/streamlit run app.py
