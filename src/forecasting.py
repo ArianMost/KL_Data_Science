@@ -28,3 +28,25 @@ def find_article(d: pd.DataFrame, pattern: str, exact: str | None = None) -> str
     if len(hits) != 1:
         raise ValueError(f"pattern '{pattern}' matches {len(hits)} articles: {list(hits)}. Pass the exact name.")
     return hits.iloc[0]
+
+
+def chain_closed_days(d: pd.DataFrame) -> pd.Series:
+    """True on calendar days where no store was open at all (holidays). Index: every day from first to last date."""
+    cal = pd.date_range(d["DATE"].min(), d["DATE"].max(), freq="D")
+    n_open = d[d["IS_OPEN"]].groupby("DATE")["STORE_ID"].nunique().reindex(cal).fillna(0)
+    return (n_open == 0).rename("chain_closed")
+
+def daily_series(d: pd.DataFrame, article: str, calendar: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+    """One row per calendar day: total sales over all stores, and how many stores sold the article that day.
+
+    Days without any row become 0 (no sales), so the series has no gaps and lags are real calendar lags.
+    Rows with a non-positive quantity (returns, corrections) are left out of the sum.
+    """
+    a = d[(d["ARTICLE_NAME"].astype(str) == article) & ~d["IS_NONPOSITIVE_QTY"]]
+    cal = calendar if calendar is not None else pd.date_range(d["DATE"].min(), d["DATE"].max(), freq="D")
+    g = (a.assign(_pos=a["QUANTITY"] > 0).groupby("DATE").agg(sales=("QUANTITY", "sum"), n_stores_selling=("_pos", "sum")))
+    out = g.reindex(cal)
+    out["sales"] = out["sales"].fillna(0.0)
+    out["n_stores_selling"] = out["n_stores_selling"].fillna(0).astype(int)
+    out.index.name = "DATE"
+    return out
