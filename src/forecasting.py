@@ -96,3 +96,10 @@ def assert_no_leakage(y: pd.Series, h: int, n_checks: int = 5, seed: int = 0, ye
         f2 = make_features(y2, h, year_lag).loc[t, cols]
         if not np.allclose(base.loc[t, cols].to_numpy(float), f2.to_numpy(float), equal_nan=True):
             raise AssertionError(f"leakage: features at origin {t.date()} change when the future changes (h={h})")
+
+def postprocess(pred, unit: str | None = None, round_pieces: bool = False) -> np.ndarray:
+    """Sales cannot be negative. Pieces can optionally be rounded to whole numbers."""
+    p = np.clip(np.asarray(pred, dtype=float), 0, None)
+    if round_pieces and unit and str(unit).upper().startswith("ST"):
+        p = np.round(p)
+    return p
