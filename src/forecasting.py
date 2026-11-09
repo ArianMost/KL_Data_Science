@@ -50,3 +50,49 @@ def daily_series(d: pd.DataFrame, article: str, calendar: pd.DatetimeIndex | Non
     out["n_stores_selling"] = out["n_stores_selling"].fillna(0).astype(int)
     out.index.name = "DATE"
     return out
+
+
+def make_features(y: pd.Series, h: int, year_lag: bool = True) -> pd.DataFrame:
+    """Direct-forecast table for horizon h. Index = origin date t. Uses only y[<= t].
+
+    Columns: lag_k, roll_mean_w, roll_std_w, wkday_mean4 (the same weekday as the target, last 4 weeks),
+             year_win (the same weekday a year before the target, +-3 days), target_date, target.
+    """
+    y = y.astype(float)
+    if not isinstance(y.index, pd.DatetimeIndex) or not (np.diff(y.index.values) == np.timedelta64(1, "D")).all():
+        raise ValueError("y must be a daily series on a full calendar index (no gaps)")
+    X = pd.DataFrame(index=y.index)
+    for k in LAGS:
+        X[f"lag_{k}"] = y.shift(k)                                   # y[t - k]
+    for w in ROLL_WINDOWS:
+        r = y.rolling(w, min_periods=w)                               # window y[t-w+1 .. t], ends AT the origin
+        X[f"roll_mean_{w}"] = r.mean()
+        X[f"roll_std_{w}"] = r.std()
+    # same weekday as the target day: y[t + h - 7j], j = 1..4. Needs 7j >= h, so it is already known at t (h <= 7)
+    if h > 7:
+        raise ValueError("wkday_mean4 is defined for h <= 7")
+    X["wkday_mean4"] = pd.concat([y.shift(7 * j - h) for j in range(1, 5)], axis=1).mean(axis=1, skipna=False)
+    if year_lag:
+        # y[t + h - 364 + i], i in -3..3, all days <= t because h <= 361
+        X["year_win"] = pd.concat([y.shift(YEAR_LAG - h - i) for i in range(-YEAR_HALF_WINDOW, YEAR_HALF_WINDOW + 1)], axis=1).mean(axis=1, skipna=False)
+    X["target_date"] = y.index + pd.Timedelta(days=h)
+    X["target"] = y.shift(-h)                                         # y[t + h]
+    return X
+
+def feature_columns(F: pd.DataFrame) -> list[str]:
+    return [c for c in F.columns if c not in ("target", "target_date")]
+
+
+def assert_no_leakage(y: pd.Series, h: int, n_checks: int = 5, seed: int = 0, year_lag: bool = True) -> None:
+    """Change every value AFTER the origin and check that the features of that origin do not move."""
+    rng = np.random.default_rng(seed)
+    base = make_features(y, h, year_lag)
+    cols = feature_columns(base)
+    valid = base.dropna(subset=cols).index
+    for t in rng.choice(valid[:-h - 1], size=min(n_checks, len(valid) - h - 1), replace=False):
+        t = pd.Timestamp(t)
+        y2 = y.copy()
+        y2[y2.index > t] = rng.uniform(0, 1e6, (y2.index > t).sum())
+        f2 = make_features(y2, h, year_lag).loc[t, cols]
+        if not np.allclose(base.loc[t, cols].to_numpy(float), f2.to_numpy(float), equal_nan=True):
+            raise AssertionError(f"leakage: features at origin {t.date()} change when the future changes (h={h})")
