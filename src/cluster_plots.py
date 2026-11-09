@@ -131,13 +131,16 @@ def plot_comparison(coords, var, km, gm, names=None, title="K-Means vs Gaussian 
 
 def plot_speed(df: pd.DataFrame):
     fig, ax = plt.subplots(figsize=(6.5, 3.8))
+    if "naive_s" in df:
+        d = df.dropna(subset=["naive_s"])
+        ax.plot(d["n"], d["naive_s"], marker="o", color=CAT[2], label="from scratch, Python loops")
     ax.plot(df["n"], df["scratch_s"], marker="o", color=CAT[1], label="from scratch (NumPy)")
     ax.plot(df["n"], df["sklearn_s"], marker="o", color=CAT[0], label="scikit-learn")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("number of points")
     ax.set_ylabel("fit time, seconds (log)")
-    ax.set_title("K-Means speed, k = 5, 5 restarts")
+    ax.set_title("K-Means fit time, k = 5, 5 restarts, 1 thread")
     ax.legend()
     fig.tight_layout()
     return fig
