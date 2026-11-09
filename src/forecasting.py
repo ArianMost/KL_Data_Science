@@ -103,3 +103,14 @@ def postprocess(pred, unit: str | None = None, round_pieces: bool = False) -> np
     if round_pieces and unit and str(unit).upper().startswith("ST"):
         p = np.round(p)
     return p
+
+def split_by_target(F: pd.DataFrame, test_start: str, test_end: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split by the TARGET date. Train: targets before test_start. Test: targets inside [test_start, test_end].
+
+    Rows with any missing feature or target are dropped (start of the series, end of the series).
+    """
+    F = F.dropna(subset=feature_columns(F) + ["target"])
+    ts, te = pd.Timestamp(test_start), pd.Timestamp(test_end)
+    train = F[F["target_date"] < ts]
+    test = F[(F["target_date"] >= ts) & (F["target_date"] <= te)]
+    return train, test
