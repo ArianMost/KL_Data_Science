@@ -13,3 +13,10 @@ def wmape(actual, forecast) -> float:
     a, f = _arr(actual), _arr(forecast)
     den = np.abs(a).sum()
     return float(np.abs(a - f).sum() / den) if den > 0 else float("nan")
+
+
+def bias(actual, forecast) -> float:
+    """sum(forecast - actual) / sum(forecast + actual). Between -1 and 1; > 0 = over-forecast, < 0 = under-forecast."""
+    a, f = _arr(actual), _arr(forecast)
+    den = (f + a).sum()
+    return float((f - a).sum() / den) if den != 0 else float("nan")
