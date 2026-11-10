@@ -91,7 +91,7 @@ def assert_no_leakage(y: pd.Series, h: int, n_checks: int = 5, seed: int = 0, ye
     valid = base.dropna(subset=cols).index
     for t in rng.choice(valid[:-h - 1], size=min(n_checks, len(valid) - h - 1), replace=False):
         t = pd.Timestamp(t)
-        y2 = y.copy()
+        y2 = y.astype(float)          # float copy: the random future values are not integers
         y2[y2.index > t] = rng.uniform(0, 1e6, (y2.index > t).sum())
         f2 = make_features(y2, h, year_lag).loc[t, cols]
         if not np.allclose(base.loc[t, cols].to_numpy(float), f2.to_numpy(float), equal_nan=True):
