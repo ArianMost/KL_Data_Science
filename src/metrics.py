@@ -20,3 +20,8 @@ def bias(actual, forecast) -> float:
     a, f = _arr(actual), _arr(forecast)
     den = (f + a).sum()
     return float((f - a).sum() / den) if den != 0 else float("nan")
+
+
+def evaluate(actual, forecast) -> dict:
+    return {"wmape": wmape(actual, forecast), "bias": bias(actual, forecast)}
+ 
