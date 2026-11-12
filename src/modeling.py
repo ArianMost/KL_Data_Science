@@ -36,6 +36,7 @@ def make_lad():
         regressor=Pipeline([("scale", StandardScaler()), ("lr", QuantileRegressor(quantile=0.5, alpha=0.0, solver="highs"))]),
         transformer=StandardScaler())
 
+
 # ---------------------------------------------------------------- gradient boosting (week 3, part 4)
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import HistGradientBoostingRegressor
@@ -75,3 +76,18 @@ def make_hgb(loss: str = "absolute_error", ratio: bool = False, **params):
     base = HistGradientBoostingRegressor(loss=loss, **{**HGB_PARAMS, **params})
     return ScaledRegressor(base) if ratio else base
 
+
+# ---------------------------------------------------------------- expanding-window validation inside the training data
+def expanding_window_folds(g: pd.DataFrame, cols: list[str], makers: dict, edges: list, unit: str | None = None, min_train: int = 100):
+    """Time-series validation. `edges` are increasing dates e0 < e1 < ...; fold i is fitted on rows whose TARGET date is
+    before e_i and validated on target dates in [e_i, e_{i+1}). Rows on chain-closed target days are not scored.
+    `makers` maps a name to a function returning a fresh model. Returns a list of (validation rows, {name: prediction})."""
+    out = []
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        tr = g[g["target_date"] < lo]
+        va = g[(g["target_date"] >= lo) & (g["target_date"] < hi) & ~g["target_chain_closed"]]
+        if len(tr) < min_train or len(va) == 0:
+            continue
+        preds = {name: FC.postprocess(mk().fit(tr[cols], tr["target"]).predict(va[cols]), unit) for name, mk in makers.items()}
+        out.append((va, preds))
+    return out
