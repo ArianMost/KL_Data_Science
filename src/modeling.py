@@ -35,3 +35,43 @@ def make_lad():
     return TransformedTargetRegressor(
         regressor=Pipeline([("scale", StandardScaler()), ("lr", QuantileRegressor(quantile=0.5, alpha=0.0, solver="highs"))]),
         transformer=StandardScaler())
+
+# ---------------------------------------------------------------- gradient boosting (week 3, part 4)
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.ensemble import HistGradientBoostingRegressor
+
+HGB_PARAMS = dict(learning_rate=0.05, max_iter=300, max_depth=3, min_samples_leaf=20, l2_regularization=1.0,
+                  early_stopping=False,          # sklearn's early stopping splits randomly: it would look into the future
+                  random_state=0)
+
+
+class ScaledRegressor(BaseEstimator, RegressorMixin):
+    """Predict the ratio target / recent level instead of the target, then multiply back.
+
+    Trees cannot predict outside the range of targets they saw in training; a ratio is scale-free, so a level change
+    (a shrinking article, a season that is stronger than before) does not leave the range. The fit is weighted by the scale,
+    so the loss still equals the absolute error in the original units (what WMAPE measures). The floor is learned from
+    the training targets only."""
+
+    def __init__(self, base=None, scale_col="roll_mean_28", floor_share=0.01):
+        self.base, self.scale_col, self.floor_share = base, scale_col, floor_share
+
+    def _scale(self, X):
+        return np.maximum(np.asarray(X[self.scale_col], dtype=float), self.floor_)
+
+    def fit(self, X, y):
+        y = np.asarray(y, dtype=float)
+        self.floor_ = max(self.floor_share * float(y.mean()), 1e-9)
+        s = self._scale(X)
+        self.model_ = self.base.fit(X, y / s, sample_weight=s)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X) * self._scale(X)
+
+
+def make_hgb(loss: str = "absolute_error", ratio: bool = False, **params):
+    """Gradient boosting. loss: 'squared_error' (mean) or 'absolute_error' (median). ratio=True: see ScaledRegressor."""
+    base = HistGradientBoostingRegressor(loss=loss, **{**HGB_PARAMS, **params})
+    return ScaledRegressor(base) if ratio else base
+
