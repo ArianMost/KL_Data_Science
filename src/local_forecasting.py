@@ -1,8 +1,13 @@
+"""Week 4: helpers for the store-article level (local models, horizon T+3).
+
+Step 1 (this file so far): choose the 15 store-article combinations and check that they have enough sales.
+"""
 from __future__ import annotations
+
 import pandas as pd
 
+MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)        # given by the task, for Bananen and Orangen
 HORIZON = 3
-MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)
 
 
 def _store_day_sales(d: pd.DataFrame, article: str, start=None, end=None, open_only: bool = True) -> pd.Series:
@@ -91,3 +96,45 @@ def build_all_series(d: pd.DataFrame, combos: pd.DataFrame, end) -> pd.DataFrame
     days = {k: pd.DatetimeIndex(v["DATE"]) for k, v in sd.groupby("STORE_ID")}
     parts = [build_series(d, r.store, r.article, r.store_first_sale, end, days.get(str(r.store), pd.DatetimeIndex([]))) for r in combos.itertuples()]
     return pd.concat(parts)
+
+
+# Every column of the consolidated dataset gets exactly one rule. The rule decides how a feature may use it.
+#   future_known  planned or calendar information: the value of the TARGET day t+3 may be used (opening, listing, promotion, price, calendar)
+#   static        does not change over time (store size, article group, keys): usable as is
+#   sales_derived computed from what was sold: forbidden as a feature on or after the origin day, because it reveals the sale itself.
+#                 Only past sales (lags up to day t) are allowed
+#   key           identifies the row
+FUTURE_KNOWN = {
+    "IS_OPEN": "opening times are fixed in advance", "OPEN_FROM": "opening hours are fixed in advance", "OPEN_TO": "opening hours are fixed in advance",
+    "IS_LISTED": "listing windows come from the lifecycle table (planned)", "IS_ORDERABLE": "lifecycle table (planned)",
+    "IS_PROMO": "promotions are planned in advance", "N_ACTIVE_PROMOS": "promotions are planned in advance",
+    "DISCOUNT_PCT": "promotion price is part of the plan", "PROMO_PRICE": "promotion price is part of the plan",
+    "PROMO_PRICE_MAX": "promotion price is part of the plan", "IS_PROMO_NOT_CHEAPER": "promotion price is part of the plan",
+    "REGULAR_PRICE": "regular prices are set in advance", "EFFECTIVE_PRICE": "price valid on the day (regular or promotion)",
+    "MONTH": "calendar", "WEEKDAY": "calendar", "YEAR": "calendar",
+}
+STATIC = {
+    "NUM_RESIDENTS": "store attribute", "SALES_AREA": "store attribute", "OPERATING_AREA": "store attribute",
+    "CATEGORY_ID": "article group", "CATEGORY_NAME": "article group", "SUBCATEGORY_ID": "article group", "SUBCATEGORY_NAME": "article group",
+    "UNIT": "article attribute", "HAS_LIFECYCLE": "article attribute", "KL_ARTICLE_ID": "article key", "ARTICLE_ID": "article key",
+    "ARTICLE_NAME": "article key", "STORE_ID": "store key",
+}
+SALES_DERIVED = {
+    "QUANTITY": "the target itself", "IS_ZERO_FILLED": "True exactly when there was no sale that day", "IS_NONPOSITIVE_QTY": "computed from the quantity",
+    "IS_SALE_ON_CLOSED_DAY": "needs a sale to exist", "IS_UNLISTED_SALE": "needs a sale to exist", "IS_SALE_WITHOUT_LIFECYCLE": "needs a sale to exist",
+}
+KEYS = {"DATE": "date of the row"}
+
+
+def column_rules(columns) -> pd.DataFrame:
+    """One rule per column. A column that has no rule is marked UNCLASSIFIED, so a new column can never slip into the features unnoticed."""
+    rows = []
+    for c in columns:
+        for rule, table in (("future_known", FUTURE_KNOWN), ("static", STATIC), ("sales_derived", SALES_DERIVED), ("key", KEYS)):
+            if c in table:
+                rows.append({"column": c, "rule": rule, "reason": table[c]})
+                break
+        else:
+            rows.append({"column": c, "rule": "UNCLASSIFIED", "reason": "decide before use"})
+    return pd.DataFrame(rows)
+
