@@ -1,5 +1,5 @@
+from __future__ import annotations
 import pandas as pd
-
 
 HORIZON = 3
 MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)
@@ -47,8 +47,12 @@ def combination_check(d: pd.DataFrame, stores, articles, start, end) -> pd.DataF
         for st in stores:
             a = d[(sid == str(st)) & (d["ARTICLE_NAME"].astype(str) == art)]
             s = _store_day_sales(a, art, start, end) if len(a) else pd.Series(dtype=float)
+            first = a.loc[a["QUANTITY"] > 0, "DATE"].min() if len(a) else pd.NaT
+            store_first = d.loc[(sid == str(st)) & (d["QUANTITY"] > 0), "DATE"].min()
             rows.append({"store": st, "article": art, "found": len(a) > 0, "open_days": len(s),
                          "share_days_sold": float((s > 0).mean()) if len(s) else float("nan"),
-                         "first_sale": a.loc[a["QUANTITY"] > 0, "DATE"].min() if len(a) else pd.NaT,
-                         "last_sale": a.loc[a["QUANTITY"] > 0, "DATE"].max() if len(a) else pd.NaT})
+                         "first_sale": first, "store_first_sale": store_first,
+                         "last_sale": a.loc[a["QUANTITY"] > 0, "DATE"].max() if len(a) else pd.NaT,
+                         # days of own history before the period starts: what a local model can learn from
+                         "history_days": max(0, (pd.Timestamp(start) - first).days) if pd.notna(first) else 0})
     return pd.DataFrame(rows)
