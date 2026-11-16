@@ -11,6 +11,7 @@ PROC   := data/processed
 #   make download DATA_URL=https://.../kaufland_data.zip
 # (zip containing the 7 parquet files, or a single .parquet per call)
 DATA_URL ?=
+MLFLOW_PORT ?= 5000
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -50,6 +51,9 @@ data: ## Build data/processed/consolidated.parquet (needs src/build_dataset.py)
 
 notebook: ## Start JupyterLab
 	$(BIN)/jupyter lab notebooks/
+
+mlflow: ## Open the MLflow UI (week 3 runs), http://127.0.0.1:5000
+	$(BIN)/mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port $(MLFLOW_PORT)
 
 lint: ## Lint with ruff
 	$(BIN)/ruff check src
