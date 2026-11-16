@@ -53,7 +53,7 @@ def make_local_features(ser: pd.DataFrame, h: int = 3, onehot_weekday: bool = Fa
     # around the same date one year earlier (days t+h-364 +- 3): mean of the 7 days ending at t+h-364+3 = t-358
     X["year_win"] = s_open.rolling(7, min_periods=4).mean().shift(364 - h - 3)
 
-    promo = ser["IS_PROMO"].fillna(False).astype(bool) if "IS_PROMO" in ser else pd.Series(False, index=ser.index)
+    promo = ser["IS_PROMO"].astype("boolean").fillna(False).astype(bool) if "IS_PROMO" in ser else pd.Series(False, index=ser.index)
     X["promo_days_last28"] = promo.rolling(28, min_periods=1).sum()                    # up to day t
     X["days_since_promo"] = _days_since(promo)                                         # up to day t
 
@@ -119,4 +119,52 @@ def build_all(sk: pd.DataFrame, h: int = 3, static: pd.DataFrame | None = None, 
         for src, dst in (("NUM_RESIDENTS", "store_residents"), ("SALES_AREA", "store_sales_area"), ("OPERATING_AREA", "store_operating_area")):
             if src in st:
                 out[dst] = out["store"].map(pd.to_numeric(st[src], errors="coerce"))
+    return out
+
+
+HISTORY_FEATURES = ([f"lag_{k}" for k in LAGS] + [f"roll_mean_{w}" for w in WINDOWS] + [f"roll_std_{w}" for w in WINDOWS]
+                    + ["wkday_mean4", "year_win", "promo_days_last28", "days_since_promo"])
+
+
+def leakage_test(sk: pd.DataFrame, h: int = 3, n_origins: int = 5, seed: int = 0) -> pd.DataFrame:
+    """Look-ahead test on real series. For random origin days t of every combination:
+      A) replace every sale after day t by noise -> the history features of day t must not change;
+      B) flip promotions, prices, closures and listing after day t+h -> no feature of day t may change.
+    A control checks that A really changed something (the target y). Returns one row per combination and origin;
+    raises AssertionError if any feature moved."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for (st, art), g in sk.groupby(["store", "article"], sort=True):
+        X = make_local_features(g, h)
+        ok = X.index[(X.index > X.index[0] + pd.Timedelta(days=35)) & (X.index < X.index[-1] - pd.Timedelta(days=h + 5))]
+        origins = rng.choice(ok, min(n_origins, len(ok)), replace=False)
+        for t in pd.DatetimeIndex(sorted(origins)):
+            a = g.copy()
+            a["sales"] = a["sales"].astype(float)                    # float32 would refuse the noise
+            a.loc[a.index > t, "sales"] = rng.uniform(0, 1e6, (a.index > t).sum())
+            Xa = make_local_features(a, h)
+            b = g.copy()
+            after = b.index > t + pd.Timedelta(days=h)
+            for col, val in (("IS_PROMO", lambda s: ~s.astype("boolean").fillna(False).astype(bool)), ("EFFECTIVE_PRICE", lambda s: s * 0 + 99.0),
+                             ("REGULAR_PRICE", lambda s: s * 0 + 99.0), ("N_ACTIVE_PROMOS", lambda s: s + 5), ("DISCOUNT_PCT", lambda s: s * 0 + 0.9)):
+                if col in b:
+                    b.loc[after, col] = val(b.loc[after, col])
+            b.loc[after, "closed"] = ~b.loc[after, "closed"].astype(bool)
+            if "no_row" in b:
+                b.loc[after, "no_row"] = ~b.loc[after, "no_row"].astype(bool)
+            Xb = make_local_features(b, h)
+            fcols = feature_columns(X)
+            fcols = [c for c in fcols if c != "target_date"]
+
+            def moved(u, v, cols):
+                a_, b_ = u.loc[t, cols].astype(float), v.loc[t, cols].astype(float)
+                return [c for c in cols if not (pd.isna(a_[c]) and pd.isna(b_[c])) and not np.isclose(a_[c], b_[c], equal_nan=False)]
+            mv_a = moved(X, Xa, HISTORY_FEATURES)
+            mv_b = moved(X, Xb, fcols)
+            rows.append({"store": st, "article": art, "origin": t.date(), "history_moved": len(mv_a), "any_moved": len(mv_b),
+                         "target_changed": bool(X.loc[t, "y"] != Xa.loc[t, "y"]), "moved_features": mv_a + mv_b})
+    out = pd.DataFrame(rows)
+    bad = out[(out["history_moved"] > 0) | (out["any_moved"] > 0)]
+    assert bad.empty, f"look-ahead found:\n{bad[['store', 'article', 'origin', 'moved_features']]}"
+    assert out["target_changed"].all(), "control failed: scrambling the future did not change the target"
     return out
