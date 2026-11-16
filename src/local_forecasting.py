@@ -30,3 +30,9 @@ def rank_stores(d: pd.DataFrame, article: str, end, start=None) -> pd.DataFrame:
     months = s.reset_index().assign(month=lambda x: x["DATE"].dt.to_period("M")).groupby(["STORE_ID", "month"])["QUANTITY"].sum()
     out["months_active"] = (months > 0).groupby(level="STORE_ID").sum()
     return out.sort_values("total", ascending=False)
+
+def pick_stores(rank: pd.DataFrame, n: int = 5, min_share_days: float = 0.3, min_months: int = 8, exclude=()) -> list:
+    """Top n stores by volume among the stores that sell the article regularly enough to be forecastable."""
+    ok = rank[(rank["share_days_sold"] >= min_share_days) & (rank["months_active"] >= min_months)]
+    ok = ok[~ok.index.astype(str).isin([str(e) for e in exclude])]
+    return list(ok.index[:n])
