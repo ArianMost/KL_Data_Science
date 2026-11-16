@@ -1,12 +1,8 @@
-"""Week 4: helpers for the store-article level (local models, horizon T+3).
-
-Step 1 (this file so far): choose the 15 store-article combinations and check that they have enough sales.
-"""
 from __future__ import annotations
 
 import pandas as pd
 
-MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)        # given by the task, for Bananen and Orangen
+MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)
 HORIZON = 3
 
 
@@ -98,6 +94,7 @@ def build_all_series(d: pd.DataFrame, combos: pd.DataFrame, end) -> pd.DataFrame
     return pd.concat(parts)
 
 
+# ----------------------------------------------------------------------------- Step 4: what is known three days ahead
 # Every column of the consolidated dataset gets exactly one rule. The rule decides how a feature may use it.
 #   future_known  planned or calendar information: the value of the TARGET day t+3 may be used (opening, listing, promotion, price, calendar)
 #   static        does not change over time (store size, article group, keys): usable as is
@@ -137,4 +134,22 @@ def column_rules(columns) -> pd.DataFrame:
         else:
             rows.append({"column": c, "rule": "UNCLASSIFIED", "reason": "decide before use"})
     return pd.DataFrame(rows)
+
+
+def attach_known(d: pd.DataFrame, series: pd.DataFrame, cols) -> pd.DataFrame:
+    """Add future-known columns to the daily series (join on store, article and date). Days without a row, i.e. closed days, get NaN."""
+    bad = [c for c in cols if c not in FUTURE_KNOWN]
+    if bad:
+        raise ValueError(f"not future-known columns: {bad}")
+    stores = {str(s) for s in series["store"].unique()}
+    arts = set(series["article"].unique())
+    x = d.loc[d["STORE_ID"].astype(str).isin(stores) & d["ARTICLE_NAME"].astype(str).isin(arts), ["STORE_ID", "ARTICLE_NAME", "DATE"] + list(cols)].copy()
+    x["store"], x["article"] = x["STORE_ID"].astype(str), x["ARTICLE_NAME"].astype(str)
+    x = x.drop(columns=["STORE_ID", "ARTICLE_NAME"])
+    if x.duplicated(["store", "article", "DATE"]).any():
+        raise ValueError("more than one row per store, article and date")
+    s = series.reset_index()
+    out = s.merge(x, on=["store", "article", "DATE"], how="left").set_index("DATE")
+    out.index.name = "DATE"
+    return out
 
