@@ -153,3 +153,10 @@ def attach_known(d: pd.DataFrame, series: pd.DataFrame, cols) -> pd.DataFrame:
     out.index.name = "DATE"
     return out
 
+
+def store_static(d: pd.DataFrame, stores) -> pd.DataFrame:
+    """One row per store with the static attributes (first value; they do not change over time)."""
+    cols = [c for c in ("NUM_RESIDENTS", "SALES_AREA", "OPERATING_AREA") if c in d.columns]
+    x = d.loc[d["STORE_ID"].astype(str).isin({str(s) for s in stores}), ["STORE_ID"] + cols].copy()
+    x["STORE_ID"] = x["STORE_ID"].astype(str)
+    return x.groupby("STORE_ID").first()
