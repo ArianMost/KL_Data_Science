@@ -127,3 +127,43 @@ def select_all(feats: pd.DataFrame, cols: list[str], train_end, h: int = 3, min_
         tables[(store, art)], inherited[(store, art)] = t, True
     order = sorted(selected)
     return {k: selected[k] for k in order}, {k: tables[k] for k in order}, {k: inherited[k] for k in order}
+
+
+GROUPS_HINT = ("lag_", "roll_", "wkday_", "year_win")
+
+
+def feature_report(cols: list[str], selected: dict, tables: dict, inherited: dict) -> pd.DataFrame:
+    """One row per candidate: in how many series it was kept, and the most common reason where it was dropped."""
+    keys = list(selected)
+    rows = []
+    for c in cols:
+        kept_in = sum(c in selected[k] for k in keys)
+        reasons = pd.Series([tables[k].loc[c, "reason"] for k in keys if c not in selected[k] and not inherited[k]])
+        reason = "" if reasons.empty else reasons.str.replace(r"\(.*?\)|\d+ of \d+", "", regex=True).str.strip().value_counts().index[0]
+        rows.append({"feature": c, "kept_in_series": kept_in, "of": len(keys), "main_reason_when_dropped": reason})
+    return pd.DataFrame(rows).set_index("feature").sort_values("kept_in_series", ascending=False)
+
+
+def save_part1(out_dir, feats, cols, selected, tables, inherited, meta: dict) -> dict:
+    """Writes what Parts 2 to 4 read: features.parquet, selected_features.json (+ meta), feature_report.csv."""
+    import json
+    from pathlib import Path
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    f = feats.reset_index().rename(columns={feats.index.name or "index": "origin_date"})
+    f.to_parquet(out / "features.parquet", index=False)
+    sel = {f"{s}|{a}": {"features": v, "inherited": bool(inherited[(s, a)])} for (s, a), v in selected.items()}
+    (out / "selected_features.json").write_text(json.dumps({"meta": meta, "candidates": cols, "selected": sel}, indent=2, default=str))
+    rep = feature_report(cols, selected, tables, inherited)
+    rep.to_csv(out / "feature_report.csv")
+    return {"features": out / "features.parquet", "selected": out / "selected_features.json", "report": out / "feature_report.csv"}
+
+
+def load_part1(out_dir):
+    import json
+    from pathlib import Path
+    out = Path(out_dir)
+    f = pd.read_parquet(out / "features.parquet")
+    f["origin_date"] = pd.to_datetime(f["origin_date"])
+    f = f.set_index("origin_date")
+    j = json.loads((out / "selected_features.json").read_text())
+    return f, {tuple(k.split("|")): v["features"] for k, v in j["selected"].items()}, j["meta"], j["candidates"]
