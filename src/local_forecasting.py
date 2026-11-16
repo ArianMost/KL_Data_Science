@@ -31,8 +31,24 @@ def rank_stores(d: pd.DataFrame, article: str, end, start=None) -> pd.DataFrame:
     out["months_active"] = (months > 0).groupby(level="STORE_ID").sum()
     return out.sort_values("total", ascending=False)
 
+
 def pick_stores(rank: pd.DataFrame, n: int = 5, min_share_days: float = 0.3, min_months: int = 8, exclude=()) -> list:
     """Top n stores by volume among the stores that sell the article regularly enough to be forecastable."""
     ok = rank[(rank["share_days_sold"] >= min_share_days) & (rank["months_active"] >= min_months)]
     ok = ok[~ok.index.astype(str).isin([str(e) for e in exclude])]
     return list(ok.index[:n])
+
+
+def combination_check(d: pd.DataFrame, stores, articles, start, end) -> pd.DataFrame:
+    """For every store-article combination: is it present, and how much of the period has sales? One row per combination."""
+    rows = []
+    sid = d["STORE_ID"].astype(str)
+    for art in articles:
+        for st in stores:
+            a = d[(sid == str(st)) & (d["ARTICLE_NAME"].astype(str) == art)]
+            s = _store_day_sales(a, art, start, end) if len(a) else pd.Series(dtype=float)
+            rows.append({"store": st, "article": art, "found": len(a) > 0, "open_days": len(s),
+                         "share_days_sold": float((s > 0).mean()) if len(s) else float("nan"),
+                         "first_sale": a.loc[a["QUANTITY"] > 0, "DATE"].min() if len(a) else pd.NaT,
+                         "last_sale": a.loc[a["QUANTITY"] > 0, "DATE"].max() if len(a) else pd.NaT})
+    return pd.DataFrame(rows)
