@@ -139,7 +139,10 @@ def feature_report(cols: list[str], selected: dict, tables: dict, inherited: dic
     for c in cols:
         kept_in = sum(c in selected[k] for k in keys)
         reasons = pd.Series([tables[k].loc[c, "reason"] for k in keys if c not in selected[k] and not inherited[k]])
-        reason = "" if reasons.empty else reasons.str.replace(r"\(.*?\)|\d+ of \d+", "", regex=True).str.strip().value_counts().index[0]
+        short = reasons.map(lambda r: "constant in the training period" if r.startswith("constant")
+                            else "tested: did not help in at least 2 of 3 folds" if r.startswith("shuffling")
+                            else r.split(" (")[0])
+        reason = "" if short.empty else short.value_counts().index[0]
         rows.append({"feature": c, "kept_in_series": kept_in, "of": len(keys), "main_reason_when_dropped": reason})
     return pd.DataFrame(rows).set_index("feature").sort_values("kept_in_series", ascending=False)
 
