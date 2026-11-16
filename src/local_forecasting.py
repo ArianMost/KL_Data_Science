@@ -1,2 +1,32 @@
+import pandas as pd
+
+
 HORIZON = 3
 MANDATORY_STORES = (2350, 2250, 2850, 1000, 1900)
+
+
+def _store_day_sales(d: pd.DataFrame, article: str, start=None, end=None, open_only: bool = True) -> pd.Series:
+    """Sales per store and day of one article. Returns and non-positive rows are left out; closed days are left out by default."""
+    a = d[(d["ARTICLE_NAME"].astype(str) == article) & ~d["IS_NONPOSITIVE_QTY"]]
+    if open_only:
+        a = a[a["IS_OPEN"].fillna(False).astype(bool)]
+    if start is not None:
+        a = a[a["DATE"] >= pd.Timestamp(start)]
+    if end is not None:
+        a = a[a["DATE"] <= pd.Timestamp(end)]
+    return a.groupby(["STORE_ID", "DATE"])["QUANTITY"].sum()
+
+
+def rank_stores(d: pd.DataFrame, article: str, end, start=None) -> pd.DataFrame:
+    """One row per store: volume and how regularly the article sells, from the TRAINING period only (never the test year).
+
+    total            sum of sales on open days
+    share_days_sold  share of open days with sales above 0
+    months_active    number of calendar months with any sales
+    """
+    s = _store_day_sales(d, article, start, end)
+    g = s.groupby(level="STORE_ID")
+    out = pd.DataFrame({"total": g.sum(), "open_days": g.size(), "share_days_sold": g.apply(lambda x: float((x > 0).mean()))})
+    months = s.reset_index().assign(month=lambda x: x["DATE"].dt.to_period("M")).groupby(["STORE_ID", "month"])["QUANTITY"].sum()
+    out["months_active"] = (months > 0).groupby(level="STORE_ID").sum()
+    return out.sort_values("total", ascending=False)
