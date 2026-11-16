@@ -56,3 +56,29 @@ def combination_check(d: pd.DataFrame, stores, articles, start, end) -> pd.DataF
                          # days of own history before the period starts: what a local model can learn from
                          "history_days": max(0, (pd.Timestamp(start) - first).days) if pd.notna(first) else 0})
     return pd.DataFrame(rows)
+
+
+def build_series(d: pd.DataFrame, store, article: str, start, end) -> pd.DataFrame:
+    """Gap-free daily series of one store and one article from `start` (first day the store sold anything) to `end`.
+
+    sales    sum of positive quantities of the day; days without any row count as 0
+    closed   the store was closed that day (IS_OPEN is False). We keep the day with 0 sales and flag it, so a lag of 7 rows is 7 days
+    no_row   the dataset has no row for this day at all (filled with 0 sales); a count worth checking
+    """
+    a = d[(d["STORE_ID"].astype(str) == str(store)) & (d["ARTICLE_NAME"].astype(str) == article)]
+    cal = pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="D", name="DATE")
+    sales = a[~a["IS_NONPOSITIVE_QTY"]].groupby("DATE")["QUANTITY"].sum().reindex(cal)
+    has_row = a.groupby("DATE").size().reindex(cal).fillna(0) > 0
+    is_open = a.groupby("DATE")["IS_OPEN"].agg(lambda x: x.astype("boolean").all()).reindex(cal)
+    out = pd.DataFrame({"sales": sales.fillna(0.0), "closed": (is_open == False).fillna(False).astype(bool),  # noqa: E712
+                        "no_row": ~has_row})
+    out.insert(0, "article", article)
+    out.insert(0, "store", str(store))
+    return out
+
+
+def build_all_series(d: pd.DataFrame, combos: pd.DataFrame, end) -> pd.DataFrame:
+    """All combinations in one long table. Each series starts on the first day its STORE sold anything (before that the store did not exist,
+    which is not the same as zero demand)."""
+    parts = [build_series(d, r.store, r.article, r.store_first_sale, end) for r in combos.itertuples()]
+    return pd.concat(parts)
