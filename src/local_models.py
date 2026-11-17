@@ -8,7 +8,8 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src.local_selection import usable_rows
+from src.local_baselines import bias
+from src.local_selection import usable_rows, wmape
 
 
 CANDIDATES = {
@@ -49,3 +50,7 @@ def fit_predict(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[
     pred = np.clip(m.predict(design(target, cols, kind)), 0, None)
     return pd.DataFrame({"store": target["store"], "article": target["article"], "target_date": target["target_date"],
                          "y": target["y"], "forecast": pred}, index=target.index)
+
+
+def score(df: pd.DataFrame, col: str = "forecast") -> pd.Series:
+    return pd.Series({"WMAPE": wmape(df["y"], df[col]), "BIAS": bias(df["y"], df[col])})
