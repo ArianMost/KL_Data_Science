@@ -1,4 +1,8 @@
-from typing import Optional
+"""candidate models for one store-article series, all trained on target days known at the origin day.
+
+Every candidate is trained once on the rows whose target day is not later than the day before the first forecast origin
+and then forecasts the whole period (no retraining inside the period), the same set-up as in Week 3."""
+from __future__ import annotations
 
 import numpy as np
 import pandas as pd
@@ -11,16 +15,17 @@ from sklearn.preprocessing import StandardScaler
 from src.local_baselines import bias
 from src.local_selection import usable_rows, wmape
 
-
+# name -> (kind, loss, which features). kind "hgb" = gradient boosting, "ridge" = regularised linear model
 CANDIDATES = {
     "boosting, squared error, selected features": ("hgb", "squared_error", "selected"),
     "boosting, Poisson, selected features": ("hgb", "poisson", "selected"),
     "boosting, Poisson, all features": ("hgb", "poisson", "all"),
     "ridge regression, selected features": ("ridge", None, "selected"),
 }
+NON_FEATURES = ("y", "target_date", "store", "article")
 
 
-def make_estimator(kind: str, loss: Optional[str], seed: int = 0):
+def make_estimator(kind: str, loss: str | None, seed: int = 0):
     if kind == "hgb":
         return HistGradientBoostingRegressor(loss=loss, max_iter=300, learning_rate=0.05, max_leaf_nodes=15,
                                              min_samples_leaf=20, l2_regularization=1.0, random_state=seed)
@@ -37,19 +42,31 @@ def design(G: pd.DataFrame, cols: list[str], kind: str) -> pd.DataFrame:
     return X
 
 
-def fit_predict(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[str], start, end, h: int = 3, seed: int = 0) -> pd.DataFrame:
-    """Train on target days up to `start - h days`, forecast the target days in [start, end]. Returns y and forecast per origin day."""
+def fit_series(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[str], start, h: int = 3, seed: int = 0) -> dict:
+    """Train on target days up to `start - h days` (all that is known when the first forecast of the period is made).
+    Returns the fitted model with the columns it needs, so it can forecast later and be explained (SHAP)."""
     kind, loss, which = CANDIDATES[name]
     cols = selected if which == "selected" else all_cols
     train = usable_rows(G, pd.Timestamp(start) - pd.Timedelta(days=h))
-    target = usable_rows(G)[lambda d: (d["target_date"] >= pd.Timestamp(start)) & (d["target_date"] <= pd.Timestamp(end))]
-    if len(train) < 100 or target.empty:
-        raise ValueError("not enough rows to train or to forecast")
+    if len(train) < 100:
+        raise ValueError("not enough rows to train")
     y = train["y"].clip(lower=0) if loss == "poisson" else train["y"]            # Poisson needs y >= 0; negative sales are returns
     m = make_estimator(kind, loss, seed).fit(design(train, cols, kind), y)
-    pred = np.clip(m.predict(design(target, cols, kind)), 0, None)
+    return {"model": m, "cols": cols, "kind": kind, "name": name, "n_train": len(train), "train_end": train["target_date"].max()}
+
+
+def predict_series(fit: dict, G: pd.DataFrame, start, end) -> pd.DataFrame:
+    """Forecast the target days in [start, end] (days with a real target only)."""
+    target = usable_rows(G)[lambda d: (d["target_date"] >= pd.Timestamp(start)) & (d["target_date"] <= pd.Timestamp(end))]
+    if target.empty:
+        raise ValueError("nothing to forecast")
+    pred = np.clip(fit["model"].predict(design(target, fit["cols"], fit["kind"])), 0, None)
     return pd.DataFrame({"store": target["store"], "article": target["article"], "target_date": target["target_date"],
                          "y": target["y"], "forecast": pred}, index=target.index)
+
+
+def fit_predict(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[str], start, end, h: int = 3, seed: int = 0) -> pd.DataFrame:
+    return predict_series(fit_series(name, G, selected, all_cols, start, h, seed), G, start, end)
 
 
 def score(df: pd.DataFrame, col: str = "forecast") -> pd.Series:
