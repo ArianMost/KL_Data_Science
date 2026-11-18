@@ -22,7 +22,10 @@ CANDIDATES = {
     "boosting, Poisson, selected features": ("hgb", "poisson", "selected"),
     "boosting, Poisson, all features": ("hgb", "poisson", "all"),
     "ridge regression, selected features": ("ridge", None, "selected"),
+    "median linear model (LAD), selected features": ("lad", None, "selected"),
+    "blend 50/50: Poisson boosting (all) + median linear (selected)": ("blend", None, None),
 }
+BLEND_PARTS = ("boosting, Poisson, all features", "median linear model (LAD), selected features")      # equal weights, fixed in advance
 NON_FEATURES = ("y", "target_date", "store", "article")
 
 
@@ -30,13 +33,20 @@ def make_estimator(kind: str, loss: str | None, seed: int = 0):
     if kind == "hgb":
         return HistGradientBoostingRegressor(loss=loss, max_iter=300, learning_rate=0.05, max_leaf_nodes=15,
                                              min_samples_leaf=20, l2_regularization=1.0, random_state=seed)
+    if kind == "lad":      # linear model with absolute-error (median) loss, as in Week 3; the target is standardised only for the solver
+        from sklearn.compose import TransformedTargetRegressor
+        from sklearn.linear_model import QuantileRegressor
+        return TransformedTargetRegressor(
+            regressor=make_pipeline(SimpleImputer(strategy="median", keep_empty_features=True), StandardScaler(),
+                                    QuantileRegressor(quantile=0.5, alpha=0.0, solver="highs")),
+            transformer=StandardScaler())
     return make_pipeline(SimpleImputer(strategy="median", keep_empty_features=True), StandardScaler(), Ridge(alpha=10.0))
 
 
 def design(G: pd.DataFrame, cols: list[str], kind: str) -> pd.DataFrame:
     """Feature matrix. The linear model gets the weekday as one 0/1 column per day, trees read it as a number."""
     X = G[cols].astype(float)
-    if kind == "ridge" and "weekday" in cols:
+    if kind in ("ridge", "lad") and "weekday" in cols:
         for d in range(1, 7):
             X[f"dow_{d}"] = (G["weekday"] == d).astype(float)
         X = X.drop(columns="weekday")
@@ -47,6 +57,10 @@ def fit_series(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[s
     """Train on target days up to `start - h days` (all that is known when the first forecast of the period is made).
     Returns the fitted model with the columns it needs, so it can forecast later and be explained (SHAP)."""
     kind, loss, which = CANDIDATES[name]
+    if kind == "blend":
+        parts = [fit_series(n, G, selected, all_cols, start, h, seed) for n in BLEND_PARTS]
+        return {"model": None, "parts": parts, "cols": sorted(set().union(*[p["cols"] for p in parts])), "kind": "blend", "name": name,
+                "n_train": parts[0]["n_train"], "train_end": parts[0]["train_end"]}
     cols = selected if which == "selected" else all_cols
     train = usable_rows(G, pd.Timestamp(start) - pd.Timedelta(days=h))
     if len(train) < 100:
@@ -58,6 +72,11 @@ def fit_series(name: str, G: pd.DataFrame, selected: list[str], all_cols: list[s
 
 def predict_series(fit: dict, G: pd.DataFrame, start, end) -> pd.DataFrame:
     """Forecast the target days in [start, end] (days with a real target only)."""
+    if fit["kind"] == "blend":
+        outs = [predict_series(p, G, start, end) for p in fit["parts"]]
+        out = outs[0].copy()
+        out["forecast"] = sum(o["forecast"] for o in outs) / len(outs)
+        return out
     target = usable_rows(G)[lambda d: (d["target_date"] >= pd.Timestamp(start)) & (d["target_date"] <= pd.Timestamp(end))]
     if target.empty:
         raise ValueError("nothing to forecast")
