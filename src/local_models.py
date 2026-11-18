@@ -1,4 +1,4 @@
-"""candidate models for one store-article series, all trained on target days known at the origin day.
+"""Week 4, Part 2: candidate models for one store-article series, all trained on target days known at the origin day.
 
 Every candidate is trained once on the rows whose target day is not later than the day before the first forecast origin
 and then forecasts the whole period (no retraining inside the period), the same set-up as in Week 3."""
@@ -18,6 +18,7 @@ from src.local_selection import usable_rows, wmape
 # name -> (kind, loss, which features). kind "hgb" = gradient boosting, "ridge" = regularised linear model
 CANDIDATES = {
     "boosting, squared error, selected features": ("hgb", "squared_error", "selected"),
+    "boosting, squared error, all features": ("hgb", "squared_error", "all"),
     "boosting, Poisson, selected features": ("hgb", "poisson", "selected"),
     "boosting, Poisson, all features": ("hgb", "poisson", "all"),
     "ridge regression, selected features": ("ridge", None, "selected"),
