@@ -85,3 +85,12 @@ def group_shares(imp: pd.DataFrame | None, store: str, article: str) -> pd.Serie
     t = imp[(imp["store"] == str(store)) & (imp["article"] == article)].groupby("group")["mean_abs_shap"].sum()
     return (t / t.sum()).sort_values(ascending=False) if t.sum() > 0 else t
 
+
+def export_frame(p: pd.DataFrame, store: str, article: str, start=None, end=None) -> pd.DataFrame:
+    """CSV download: every day of the period (closed days included, marked by status), with the absolute error on open days."""
+    d = select(p, store, article, start, end, open_only=False).copy()
+    d["abs_error"] = np.where(d["status"] == "open", (d["actual"] - d["forecast"]).abs(), np.nan)
+    d["target_date"], d["origin_date"] = d["target_date"].dt.date, d["origin_date"].dt.date
+    num = d.select_dtypes("number").columns
+    d[num] = d[num].round(3)
+    return d.reset_index(drop=True)
