@@ -179,12 +179,15 @@ def local_view() -> None:
                                help="Only for a store that opened shortly before the test year (store 2250).") if new_store else False
     weekly = st.sidebar.checkbox("Show weekly sums in the chart ", False, help="WMAPE and BIAS are always computed on daily values.")
     show_base = st.sidebar.checkbox("Show the baseline in the chart", False)
+    glob = LD.has_global(p)
+    use_glob = st.sidebar.checkbox("Compare with the global model", True,
+                                   help="One model trained on all stores and articles together (Bonus). Needs global_t3_predictions.parquet.") if glob else False
     model_name = full["model"].iloc[0] if len(full) else "n/a"
 
     st.caption("Test period = business year 01.03.2025 to 28.02.2026. T+3 = forecast made 3 days before the target day. "
                "WMAPE and BIAS count open days only: closed stores and articles not offered are left out. "
                "WMAPE: total error as a share of total sales (lower is better). BIAS: 0 = balanced, above 0 = forecast too high.")
-    st.markdown(f"**Model:** {model_name}")
+    st.markdown(f"**Model:** {model_name}" + (f" · **Global model:** {full['model_global'].dropna().iloc[0]}" if use_glob and full["model_global"].notna().any() else ""))
     if new_store:
         st.info("This store opened shortly before the test year, so it has no history of its own. "
                 "Its model is trained on the same article in the other stores, on relative numbers (see Part 2).")
@@ -192,13 +195,17 @@ def local_view() -> None:
     d = LD.select(p, store, article, start, end, True, skip)
     unit = "pieces" if article.endswith("St.") else "kg"
     sm, sb = LD.score(d, "forecast"), LD.score(d, "baseline")
-    c = st.columns(4)
+    sg = LD.score(d, "forecast_global") if use_glob else None
+    c = st.columns(5 if use_glob else 4)
     c[0].metric("WMAPE T+3", pct(sm["wmape"]), delta=None if pd.isna(sm["wmape"]) else f"{(sm['wmape'] - sb['wmape']) * 100:+.1f} pts vs baseline",
                 delta_color="inverse", help="Negative delta = better than the baseline of this series.")
     c[1].metric("BIAS T+3", pct(sm["bias"], True),
                 delta=None if pd.isna(sm["bias"]) else f"forecast = {LD.forecast_ratio(sm['bias']) * 100:.0f}% of actual", delta_color="off")
     c[2].metric("Baseline WMAPE", pct(sb["wmape"]))
     c[3].metric("Open days scored", f"{len(d)}")
+    if use_glob:
+        c[4].metric("WMAPE global model", pct(sg["wmape"]), delta=f"{(sg['wmape'] - sm['wmape']) * 100:+.1f} pts vs local model", delta_color="inverse",
+                    help="Negative delta = the global model is better than the local model of this series. BIAS global: " + pct(sg["bias"], True))
     if pd.notna(sm["bias"]) and abs(sm["bias"]) > 0.10:
         st.warning("BIAS beyond ±10%: the model systematically over- or under-forecasts here, whatever its WMAPE says.")
     if d.empty:
@@ -209,24 +216,28 @@ def local_view() -> None:
     w = LD.select(p, store, article, start, end, False, False).set_index("target_date")
     sh = w["status"] != "open"
     series = {"Actual": w["actual"].mask(sh), "Forecast T+3": w["forecast"].mask(sh)}
+    if use_glob:
+        series["Global forecast T+3"] = w["forecast_global"].mask(sh)
     if show_base:
         series["Baseline"] = w["baseline"].mask(sh)
     if weekly:
         series = {k: v.resample("W-MON", closed="left", label="left").sum(min_count=1) for k, v in series.items()}
-    colors = {"Actual": COLORS["actual"], "Forecast T+3": COLORS[2], "Baseline": COLORS["default"]}
+    colors = {"Actual": COLORS["actual"], "Forecast T+3": COLORS[2], "Global forecast T+3": COLORS[7], "Baseline": COLORS["default"]}
     fig = go.Figure()
     for name, ser in series.items():
         fig.add_trace(go.Scatter(x=ser.index, y=ser.values, name=name, mode="lines",
                                  line=dict(color=colors[name], width=2.5 if name == "Actual" else 1.6)))
     fig.update_layout(height=430, template="plotly_white", margin=dict(l=10, r=10, t=50, b=10), hovermode="x unified",
                       yaxis_title=f"Sales per {'week' if weekly else 'day'} ({unit})", legend=dict(orientation="h", y=-0.12),
-                      title=f"Store {store}, {article}: actual vs T+3 forecast")
+                      title=f"Store {store}, {article}: actual vs T+3 forecast" + (" (local and global model)" if use_glob else ""))
     st.plotly_chart(fig)
     n_shut = int(sh.sum())
     if n_shut:
         st.caption(f"{n_shut} day(s) in this period were closed or not offered: shown as gaps, forecast 0, not scored.")
 
-    tab_imp, tab_months, tab_data = st.tabs(["What drives the forecast", "Error by month", "Data and download"])
+    tab_names = ["What drives the forecast", "Error by month", "Data and download"] + (["Local vs global model"] if glob else [])
+    tabs = st.tabs(tab_names)
+    tab_imp, tab_months, tab_data = tabs[:3]
     with tab_imp:
         top = LD.importance(imp, store, article)
         if top.empty:
@@ -257,6 +268,26 @@ def local_view() -> None:
         st.dataframe(out, hide_index=True)
         st.download_button("Download actuals and T+3 forecasts (.csv)", out.to_csv(index=False).encode("utf-8"),
                            file_name=f"local_t3_{store}_{article.split()[0].lower()}.csv", mime="text/csv")
+
+    if glob:
+        with tabs[3]:
+            cmp = LD.compare_table(p, start, end, skip)
+            cmp["series"] = cmp["store"] + " | " + cmp["article"].str.split().str[0]
+            gb = go.Figure()
+            gb.add_trace(go.Bar(name="Baseline", x=cmp["series"], y=cmp["baseline WMAPE"], marker_color=COLORS["default"]))
+            gb.add_trace(go.Bar(name="Local model", x=cmp["series"], y=cmp["local WMAPE"], marker_color=COLORS[2]))
+            gb.add_trace(go.Bar(name="Global model", x=cmp["series"], y=cmp["global WMAPE"], marker_color=COLORS[7]))
+            gb.update_layout(barmode="group", height=380, template="plotly_white", margin=dict(l=10, r=10, t=10, b=10),
+                             yaxis_tickformat=".0%", yaxis_title="WMAPE (lower is better)", legend=dict(orientation="h", y=-0.3))
+            st.plotly_chart(gb)
+            better = int((cmp["global minus local (points)"] < 0).sum())
+            st.caption(f"The global model has the lower WMAPE in {better} of {len(cmp)} series for the selected period. "
+                       "Store 2250 is not in the training data of the global model; the local column for it is the pooled relative model. "
+                       "Check the BIAS columns before choosing: a lower WMAPE is not worth a biased forecast.")
+            show = cmp.drop(columns="series")
+            st.dataframe(show.style.format({c: "{:.1%}" for c in show.columns if "WMAPE" in c and "points" not in c}
+                                           | {c: "{:+.1%}" for c in show.columns if "BIAS" in c} | {"global minus local (points)": "{:+.1f}"}),
+                         hide_index=True)
 
 
 page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)"])
