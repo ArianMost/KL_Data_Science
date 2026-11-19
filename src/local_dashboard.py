@@ -3,6 +3,7 @@
 Reads the files written by notebooks/10 and 11 (directory data/processed/week4/):
   local_t3_predictions.parquet        test-year actuals and T+3 forecasts (columns of src.local_export.COLUMNS)
   local_t3_feature_importance.parquet mean |SHAP| per feature, store and article (optional)
+  global_t3_predictions.parquet       Bonus: forecasts of the global model, same layout (optional); joined as forecast_global
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from src.local_baselines import bias
 from src.local_selection import wmape
 
 PRED_FILE, IMP_FILE = "local_t3_predictions.parquet", "local_t3_feature_importance.parquet"
+GLOBAL_FILE = "global_t3_predictions.parquet"
+KEY = ["store", "article", "target_date"]
 
 
 def load_local(directory: str | Path) -> tuple[pd.DataFrame, pd.DataFrame | None] | None:
@@ -26,6 +29,10 @@ def load_local(directory: str | Path) -> tuple[pd.DataFrame, pd.DataFrame | None
     p["store"] = p["store"].astype(str)
     p["target_date"] = pd.to_datetime(p["target_date"])
     p["origin_date"] = pd.to_datetime(p["origin_date"])
+    if (d / GLOBAL_FILE).exists():       # Bonus: add the global forecast next to the local one, same series and days
+        g = pd.read_parquet(d / GLOBAL_FILE)
+        g["store"], g["target_date"] = g["store"].astype(str), pd.to_datetime(g["target_date"])
+        p = p.merge(g[KEY + ["forecast", "model"]].rename(columns={"forecast": "forecast_global", "model": "model_global"}), on=KEY, how="left")
     imp = None
     if (d / IMP_FILE).exists():
         imp = pd.read_parquet(d / IMP_FILE)
@@ -60,6 +67,24 @@ def score(d: pd.DataFrame, col: str = "forecast") -> dict:
     return {"wmape": wmape(d["actual"], d[col]), "bias": bias(d["actual"], d[col])}
 
 
+def has_global(p: pd.DataFrame) -> bool:
+    return "forecast_global" in p and bool(p["forecast_global"].notna().any())
+
+
+def compare_table(p: pd.DataFrame, start=None, end=None, skip_opening: bool = False) -> pd.DataFrame:
+    """Local against global model for every series on open days: WMAPE and BIAS of baseline, local and global model."""
+    rows = []
+    for (st, art), g in p.groupby(["store", "article"], sort=True):
+        d = select(g, st, art, start, end, True, skip_opening)
+        d = d[d["forecast_global"].notna()] if has_global(p) else d
+        if d.empty:
+            continue
+        sb, sl, sg = score(d, "baseline"), score(d, "forecast"), score(d, "forecast_global")
+        rows.append({"store": st, "article": art, "baseline WMAPE": sb["wmape"], "local WMAPE": sl["wmape"], "global WMAPE": sg["wmape"],
+                     "global minus local (points)": 100 * (sg["wmape"] - sl["wmape"]), "local BIAS": sl["bias"], "global BIAS": sg["bias"]})
+    return pd.DataFrame(rows)
+
+
 def forecast_ratio(b: float) -> float:
     """Forecast / actual implied by a BIAS: (1 + BIAS) / (1 - BIAS)."""
     return (1 + b) / (1 - b)
@@ -90,6 +115,8 @@ def export_frame(p: pd.DataFrame, store: str, article: str, start=None, end=None
     """CSV download: every day of the period (closed days included, marked by status), with the absolute error on open days."""
     d = select(p, store, article, start, end, open_only=False).copy()
     d["abs_error"] = np.where(d["status"] == "open", (d["actual"] - d["forecast"]).abs(), np.nan)
+    if has_global(d):
+        d["abs_error_global"] = np.where(d["status"] == "open", (d["actual"] - d["forecast_global"]).abs(), np.nan)
     d["target_date"], d["origin_date"] = d["target_date"].dt.date, d["origin_date"].dt.date
     num = d.select_dtypes("number").columns
     d[num] = d[num].round(3)
