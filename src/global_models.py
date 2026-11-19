@@ -91,3 +91,8 @@ def predict_global(fit: dict, G: pd.DataFrame, start, end, fallback: pd.DataFram
         out = out.merge(fallback[key + ["baseline"]], on=key, how="left")
         out["forecast"] = out["forecast"].fillna(out.pop("baseline"))
     return out
+
+
+def fit_by_group(G: pd.DataFrame, group_of_article: dict[str, int], cols: list[str], start, h: int = 3, **kw) -> dict[int, dict]:
+    """One global model per group of articles (a Week 2 cluster)."""
+    return {g: fit_global(G[G["article"].map(group_of_article) == g], cols, start, h, **kw) for g in sorted(set(group_of_article.values()))}
