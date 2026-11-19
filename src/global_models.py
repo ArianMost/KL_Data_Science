@@ -26,3 +26,6 @@ def article_clusters(clusters: pd.DataFrame, articles, algo: str = "KMEANS") -> 
         else:
             missing.append(a)
     return found, missing
+
+def add_cluster(G: pd.DataFrame, mapping: dict[str, int]) -> pd.DataFrame:
+    return G.assign(**{CLUSTER_COL: G["article"].map(mapping).astype(float)})
