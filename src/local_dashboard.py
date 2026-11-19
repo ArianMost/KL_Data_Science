@@ -71,3 +71,17 @@ def monthly_wmape(d: pd.DataFrame, col: str = "forecast") -> pd.Series:
                                     include_groups=False).dropna()
 
 
+def importance(imp: pd.DataFrame | None, store: str, article: str, n: int = 12) -> pd.DataFrame:
+    """Top n features of the series by mean |SHAP|, with the factor they typically move the forecast by."""
+    if imp is None:
+        return pd.DataFrame()
+    t = imp[(imp["store"] == str(store)) & (imp["article"] == article)]
+    return t.sort_values("mean_abs_shap", ascending=False).head(n).reset_index(drop=True)
+
+
+def group_shares(imp: pd.DataFrame | None, store: str, article: str) -> pd.Series:
+    if imp is None:
+        return pd.Series(dtype=float)
+    t = imp[(imp["store"] == str(store)) & (imp["article"] == article)].groupby("group")["mean_abs_shap"].sum()
+    return (t / t.sum()).sort_values(ascending=False) if t.sum() > 0 else t
+
