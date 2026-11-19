@@ -59,3 +59,15 @@ def score(d: pd.DataFrame, col: str = "forecast") -> dict:
         return {"wmape": np.nan, "bias": np.nan}
     return {"wmape": wmape(d["actual"], d[col]), "bias": bias(d["actual"], d[col])}
 
+
+def forecast_ratio(b: float) -> float:
+    """Forecast / actual implied by a BIAS: (1 + BIAS) / (1 - BIAS)."""
+    return (1 + b) / (1 - b)
+
+
+def monthly_wmape(d: pd.DataFrame, col: str = "forecast") -> pd.Series:
+    g = d.assign(month=d["target_date"].dt.to_period("M").dt.to_timestamp())
+    return g.groupby("month").apply(lambda x: wmape(x["actual"], x[col]) if x["actual"].sum() > 0 else np.nan,
+                                    include_groups=False).dropna()
+
+
