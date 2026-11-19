@@ -3,6 +3,7 @@
 Run:  streamlit run app.py
 Data: data/processed/clusters/ (last cell of notebooks/03_clustering_part3.ipynb). Override with CLUSTER_DIR=/path.
       data/processed/forecast/ (last cell of notebooks/08_forecasting_part4.ipynb). Override with FORECAST_DIR=/path.
+      data/processed/week4/ (notebooks/10 and 11: local T+3 forecasts and feature importance). Override with LOCAL_DIR=/path.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src import forecast_dashboard as FD
+from src import local_dashboard as LD
 
 st.set_page_config(page_title="Kaufland demand clusters", layout="wide")
 DIR = Path(os.environ.get("CLUSTER_DIR", Path(__file__).parent / "data" / "processed" / "clusters"))
@@ -28,6 +30,7 @@ HELP = {
 }
 ALGOS = {"K-Means": "KMEANS", "Gaussian mixture": "GMM"}
 FORECAST_DIR = Path(os.environ.get("FORECAST_DIR", Path(__file__).parent / "data" / "processed" / "forecast"))
+LOCAL_DIR = Path(os.environ.get("LOCAL_DIR", Path(__file__).parent / "data" / "processed" / "week4"))
 COLORS = {"actual": "#14213D", 2: "#0B6E70", 7: "#BF4A1D", "default": "#8A93A0", "tuned": "#F2A541"}
 
 
@@ -44,6 +47,11 @@ def load(path: str):
 @st.cache_data(show_spinner=False)
 def load_forecasts(path: str):
     return FD.load_predictions(path)
+
+
+@st.cache_data(show_spinner=False)
+def load_local(path: str):
+    return LD.load_local(path)
 
 
 def pct(x: float, signed: bool = False) -> str:
@@ -149,7 +157,112 @@ def forecast_view() -> None:
                            file_name=f"forecast_{article.split()[0].lower()}_{model_col.replace('forecast_', '')}.csv", mime="text/csv")
 
 
-page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)"])
+def local_view() -> None:
+    """Week 4, Part 4: actual sales vs the T+3 forecast of the local model of one store and article."""
+    st.title("Store-article forecast: actual vs T+3 prediction")
+    loaded = load_local(str(LOCAL_DIR))
+    if loaded is None:
+        st.error(f"No local forecasts in `{LOCAL_DIR}`. Run notebooks/10_local_forecasting_part2.ipynb "
+                 "(and 11 for the feature importance) first.")
+        st.stop()
+    p, imp = loaded
+    options = LD.stores_by_article(p)
+
+    st.sidebar.subheader("Local forecast controls")
+    article = st.sidebar.selectbox("Article ", list(options))
+    store = st.sidebar.selectbox("Store", options[article])
+    dmin, dmax = p["target_date"].min().date(), p["target_date"].max().date()
+    start, end = st.sidebar.slider("Period ", dmin, dmax, (dmin, dmax), format="DD.MM.YYYY")
+    full = LD.select(p, store, article, open_only=False)
+    new_store = bool(full["cold_start_phase"].fillna(False).any())
+    skip = st.sidebar.checkbox("Leave out the first 4 weeks of this store", False, disabled=not new_store,
+                               help="Only for a store that opened shortly before the test year (store 2250).") if new_store else False
+    weekly = st.sidebar.checkbox("Show weekly sums in the chart ", False, help="WMAPE and BIAS are always computed on daily values.")
+    show_base = st.sidebar.checkbox("Show the baseline in the chart", False)
+    model_name = full["model"].iloc[0] if len(full) else "n/a"
+
+    st.caption("Test period = business year 01.03.2025 to 28.02.2026. T+3 = forecast made 3 days before the target day. "
+               "WMAPE and BIAS count open days only: closed stores and articles not offered are left out. "
+               "WMAPE: total error as a share of total sales (lower is better). BIAS: 0 = balanced, above 0 = forecast too high.")
+    st.markdown(f"**Model:** {model_name}")
+    if new_store:
+        st.info("This store opened shortly before the test year, so it has no history of its own. "
+                "Its model is trained on the same article in the other stores, on relative numbers (see Part 2).")
+
+    d = LD.select(p, store, article, start, end, True, skip)
+    unit = "pieces" if article.endswith("St.") else "kg"
+    sm, sb = LD.score(d, "forecast"), LD.score(d, "baseline")
+    c = st.columns(4)
+    c[0].metric("WMAPE T+3", pct(sm["wmape"]), delta=None if pd.isna(sm["wmape"]) else f"{(sm['wmape'] - sb['wmape']) * 100:+.1f} pts vs baseline",
+                delta_color="inverse", help="Negative delta = better than the baseline of this series.")
+    c[1].metric("BIAS T+3", pct(sm["bias"], True),
+                delta=None if pd.isna(sm["bias"]) else f"forecast = {LD.forecast_ratio(sm['bias']) * 100:.0f}% of actual", delta_color="off")
+    c[2].metric("Baseline WMAPE", pct(sb["wmape"]))
+    c[3].metric("Open days scored", f"{len(d)}")
+    if pd.notna(sm["bias"]) and abs(sm["bias"]) > 0.10:
+        st.warning("BIAS beyond ±10%: the model systematically over- or under-forecasts here, whatever its WMAPE says.")
+    if d.empty:
+        st.warning("No open days in this period.")
+        st.stop()
+
+    # ---- main chart: closed days are left as gaps, not drawn as zero sales
+    w = LD.select(p, store, article, start, end, False, False).set_index("target_date")
+    sh = w["status"] != "open"
+    series = {"Actual": w["actual"].mask(sh), "Forecast T+3": w["forecast"].mask(sh)}
+    if show_base:
+        series["Baseline"] = w["baseline"].mask(sh)
+    if weekly:
+        series = {k: v.resample("W-MON", closed="left", label="left").sum(min_count=1) for k, v in series.items()}
+    colors = {"Actual": COLORS["actual"], "Forecast T+3": COLORS[2], "Baseline": COLORS["default"]}
+    fig = go.Figure()
+    for name, ser in series.items():
+        fig.add_trace(go.Scatter(x=ser.index, y=ser.values, name=name, mode="lines",
+                                 line=dict(color=colors[name], width=2.5 if name == "Actual" else 1.6)))
+    fig.update_layout(height=430, template="plotly_white", margin=dict(l=10, r=10, t=50, b=10), hovermode="x unified",
+                      yaxis_title=f"Sales per {'week' if weekly else 'day'} ({unit})", legend=dict(orientation="h", y=-0.12),
+                      title=f"Store {store}, {article}: actual vs T+3 forecast")
+    st.plotly_chart(fig)
+    n_shut = int(sh.sum())
+    if n_shut:
+        st.caption(f"{n_shut} day(s) in this period were closed or not offered: shown as gaps, forecast 0, not scored.")
+
+    tab_imp, tab_months, tab_data = st.tabs(["What drives the forecast", "Error by month", "Data and download"])
+    with tab_imp:
+        top = LD.importance(imp, store, article)
+        if top.empty:
+            st.info("No feature importance found. Run notebooks/11_local_forecasting_part3.ipynb (Step 6) to create it.")
+        else:
+            top = top.iloc[::-1]
+            bar = go.Figure(go.Bar(x=top["mean_abs_shap"], y=top["feature"], orientation="h", marker_color=COLORS[2],
+                                   customdata=top[["typical_factor", "group"]].values,
+                                   hovertemplate="%{y}<br>typical factor x%{customdata[0]:.2f}<br>%{customdata[1]}<extra></extra>"))
+            bar.update_layout(height=420, template="plotly_white", margin=dict(l=10, r=10, t=10, b=10),
+                              xaxis_title="mean |SHAP| on the log scale (test year)")
+            st.plotly_chart(bar)
+            g = LD.group_shares(imp, store, article)
+            st.caption("Groups, share of the total effect: " + ", ".join(f"{k} {v:.0%}" for k, v in g.items()) + ".")
+            st.caption("Reading: the model works on a log scale, so a typical factor of 1.70 means this feature changes the forecast by about "
+                       "a factor 1.7 on an average day. Correlated features share their credit, so read the groups more than the exact order. "
+                       "This explains the model, not the cause of sales."
+                       + (" For the new store the features are relative numbers (for example the lag divided by the recent level)." if new_store else ""))
+    with tab_months:
+        mw = LD.monthly_wmape(d)
+        mb = px.bar(x=mw.index, y=mw.values, labels={"x": "", "y": "WMAPE"})
+        mb.update_traces(marker_color=COLORS[2])
+        mb.update_layout(height=320, template="plotly_white", margin=dict(l=10, r=10, t=10, b=10), yaxis_tickformat=".0%")
+        st.plotly_chart(mb)
+        st.caption("Months with a high bar are where promotions or one-off days (holiday eves) are missed.")
+    with tab_data:
+        out = LD.export_frame(p, store, article, start, end)
+        st.dataframe(out, hide_index=True)
+        st.download_button("Download actuals and T+3 forecasts (.csv)", out.to_csv(index=False).encode("utf-8"),
+                           file_name=f"local_t3_{store}_{article.split()[0].lower()}.csv", mime="text/csv")
+
+
+page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)"])
+if page.startswith("Store-article"):
+    local_view()
+    st.stop()
 if page.startswith("Demand forecast"):
     forecast_view()
     st.stop()
