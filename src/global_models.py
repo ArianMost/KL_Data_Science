@@ -96,3 +96,8 @@ def predict_global(fit: dict, G: pd.DataFrame, start, end, fallback: pd.DataFram
 def fit_by_group(G: pd.DataFrame, group_of_article: dict[str, int], cols: list[str], start, h: int = 3, **kw) -> dict[int, dict]:
     """One global model per group of articles (a Week 2 cluster)."""
     return {g: fit_global(G[G["article"].map(group_of_article) == g], cols, start, h, **kw) for g in sorted(set(group_of_article.values()))}
+
+
+def predict_by_group(fits: dict[int, dict], group_of_article: dict[str, int], G: pd.DataFrame, start, end, **kw) -> pd.DataFrame:
+    out = [predict_global(fits[g], G[G["article"].map(group_of_article) == g], start, end, **kw) for g in sorted(fits)]
+    return pd.concat(out, ignore_index=True)
