@@ -4,6 +4,7 @@ Run:  streamlit run app.py
 Data: data/processed/clusters/ (last cell of notebooks/03_clustering_part3.ipynb). Override with CLUSTER_DIR=/path.
       data/processed/forecast/ (last cell of notebooks/08_forecasting_part4.ipynb). Override with FORECAST_DIR=/path.
       data/processed/week4/ (notebooks/10 and 11: local T+3 forecasts and feature importance). Override with LOCAL_DIR=/path.
+      The same folder also holds features.parquet and models/*.joblib, which the live view (week 5) loads to predict on demand.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src import forecast_dashboard as FD
+from src import live_forecast as LF
 from src import local_dashboard as LD
 
 st.set_page_config(page_title="Kaufland demand clusters", layout="wide")
@@ -290,7 +292,16 @@ def local_view() -> None:
                          hide_index=True)
 
 
-page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)"])
+@st.cache_data(show_spinner=False)
+def load_live_inputs(path: str):
+    return LF.load_inputs(path)
+
+
+@st.cache_resource(show_spinner=False)
+def load_model(path: str):
+    import joblib
+    return joblib.load(path)
+
 if page.startswith("Store-article"):
     local_view()
     st.stop()
