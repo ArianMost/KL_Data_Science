@@ -312,6 +312,16 @@ def saved_predictions(path: str):
     return q.assign(store=q["store"].astype(str), target_date=pd.to_datetime(q["target_date"]))
 
 
+@st.cache_data(show_spinner="Predicting...")
+def live_predict(path: str, store: str, article: str, start: str, end: str) -> pd.DataFrame:
+    """Load the saved model of the series and forecast the period now (cached per selection, models cached once)."""
+    feats, meta, base = load_live_inputs(path)
+    mp = LF.model_path(path, store, article)
+    fit = load_model(str(mp))
+    G = feats[(feats["store"] == store) & (feats["article"] == article)]
+    return LF.live_table(fit, LF.is_pooled(mp), G, start, end, base)
+
+
 page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)",
                                  "Live forecast (week 5)"])
 
