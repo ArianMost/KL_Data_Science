@@ -322,9 +322,88 @@ def live_predict(path: str, store: str, article: str, start: str, end: str) -> p
     return LF.live_table(fit, LF.is_pooled(mp), G, start, end, base)
 
 
+def live_view() -> None:
+    """Week 5, Part 1: the saved Week 4 models predict on demand for the chosen store, article and period."""
+    st.title("Live forecast: the saved model predicts on demand")
+    loaded = load_live_inputs(str(LOCAL_DIR))
+    if loaded is None:
+        st.error(f"No Part 1 files in `{LOCAL_DIR}` (features.parquet, selected_features.json). Run notebooks/09 and 10 first.")
+        st.stop()
+    feats, meta, _ = loaded
+    options = LF.available_series(LOCAL_DIR, feats)
+    if not options:
+        st.error(f"No saved models in `{LOCAL_DIR / 'models'}`. Run notebooks/10_local_forecasting_part2.ipynb first.")
+        st.stop()
+
+    st.sidebar.subheader("Live forecast controls")
+    article = st.sidebar.selectbox("Article  ", list(options))
+    store = st.sidebar.selectbox("Store ", options[article])
+    t0, t1 = pd.Timestamp(meta["test_start"]).date(), pd.Timestamp(meta["test_end"]).date()
+    start, end = st.sidebar.slider("Days to predict", t0, t1, (t0, t1), format="DD.MM.YYYY")
+    show_base = st.sidebar.checkbox("Show the baseline in the chart  ", False)
+    weekly = st.sidebar.checkbox("Show weekly sums in the chart  ", False, help="WMAPE and BIAS are always computed on daily values.")
+
+    mp = LF.model_path(LOCAL_DIR, store, article)
+    info = LF.describe_fit(load_model(str(mp)), mp)
+    d_all = live_predict(str(LOCAL_DIR), store, article, str(start), str(end))
+    unit = "pieces" if article.endswith("St.") else "kg"
+    new_store = LF.is_pooled(mp)
+
+    st.caption(f"Model file `{info['file']}`: {info['kind']}, {info['n_features']} features, trained on {info['train_rows']:,} days up to "
+               f"{info['train_end']:%d.%m.%Y}. Every day shown is after that, so none of it was seen in training. "
+               "The forecast for day t+3 is computed when you change a control, from the features known on day t "
+               "(promotions and prices of the target day are assumed known by then).")
+    if new_store:
+        st.info("This store opened shortly before the test year, so it has no history of its own. Its model is trained on the same article in other stores, on relative numbers.")
+    d = LD.select(d_all, store, article, None, None, True, False)
+    sm, sb = LD.score(d, "forecast"), LD.score(d, "baseline")
+    c = st.columns(4)
+    c[0].metric("WMAPE T+3", pct(sm["wmape"]), delta=None if pd.isna(sb["wmape"]) or pd.isna(sm["wmape"]) else f"{(sm['wmape'] - sb['wmape']) * 100:+.1f} pts vs baseline",
+                delta_color="inverse", help="Computed live on the selected days, open days only. Negative delta = better than the baseline.")
+    c[1].metric("BIAS T+3", pct(sm["bias"], True), delta=None if pd.isna(sm["bias"]) else f"forecast = {LD.forecast_ratio(sm['bias']) * 100:.0f}% of actual", delta_color="off")
+    c[2].metric("Baseline WMAPE", pct(sb["wmape"]))
+    c[3].metric("Open days scored", f"{len(d)}")
+    if pd.notna(sm["bias"]) and abs(sm["bias"]) > 0.10:
+        st.warning("BIAS beyond ±10%: the model systematically over- or under-forecasts on these days.")
+    if d.empty:
+        st.warning("No open days in this period.")
+        st.stop()
+
+    w = d_all.set_index("target_date")
+    shut = w["status"] != "open"
+    series = {"Actual": w["actual"].mask(shut), "Predicted T+3": w["forecast"].mask(shut)}
+    if show_base:
+        series["Baseline"] = w["baseline"].mask(shut)
+    if weekly:
+        series = {k: v.resample("W-MON", closed="left", label="left").sum(min_count=1) for k, v in series.items()}
+    colors = {"Actual": COLORS["actual"], "Predicted T+3": COLORS[2], "Baseline": COLORS["default"]}
+    fig = go.Figure()
+    for name, ser in series.items():
+        fig.add_trace(go.Scatter(x=ser.index, y=ser.values, name=name, mode="lines",
+                                 line=dict(color=colors[name], width=2.5 if name == "Actual" else 1.6)))
+    fig.update_layout(height=430, template="plotly_white", margin=dict(l=10, r=10, t=50, b=10), hovermode="x unified",
+                      yaxis_title=f"Sales per {'week' if weekly else 'day'} ({unit})", legend=dict(orientation="h", y=-0.12),
+                      title=f"Store {store}, {article}: predicted vs actual sales")
+    st.plotly_chart(fig)
+    if int(shut.sum()):
+        st.caption(f"{int(shut.sum())} day(s) were closed or not offered: shown as gaps, forecast 0, not scored.")
+
+    gap = LF.agreement(d_all, saved_predictions(str(LOCAL_DIR)))
+    if gap is not None:
+        st.caption(f"Check: the live forecast differs from the forecast saved by notebook 10 by at most {gap:.2g} {unit} per day"
+                   + (" (same model, same features)." if gap < 1e-6 else " (not identical: the model file or the feature file was changed after notebook 10 ran)."))
+    out = LD.export_frame(d_all, store, article)
+    with st.expander("Data and download"):
+        st.dataframe(out, hide_index=True)
+    st.download_button("Download the selected data (.csv)", out.to_csv(index=False).encode("utf-8"),
+                       file_name=f"live_t3_{store}_{article.split()[0].lower()}_{start:%Y%m%d}_{end:%Y%m%d}.csv", mime="text/csv")
+
+
 page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)",
                                  "Live forecast (week 5)"])
-
+if page.startswith("Live forecast"):
+    live_view()
+    st.stop()
 if page.startswith("Store-article"):
     local_view()
     st.stop()
