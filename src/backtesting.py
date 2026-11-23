@@ -28,3 +28,44 @@ def grid(everys=(7, 30, 90), windows=(90, 180, 365, None)) -> list[tuple[int | N
     return [(None, None)] + [(e, w) for e in everys for w in windows]
 
 
+def fit_window(G: pd.DataFrame, cols: list[str], first_target, h: int = 3, window_days: int | None = None, seed: int = 0) -> dict:
+    """Poisson boosting trained on the target days known when the forecast of `first_target` is made, optionally only the last `window_days`."""
+    cutoff = pd.Timestamp(first_target) - pd.Timedelta(days=h)
+    T = usable_rows(G, cutoff)
+    if window_days is not None:
+        T = T[T["target_date"] > cutoff - pd.Timedelta(days=window_days)]
+    if len(T) < MIN_ROWS:
+        raise ValueError("not enough rows to train")
+    m = LM.make_estimator("hgb", "poisson", seed).fit(LM.design(T, cols, "hgb"), T["y"].clip(lower=0))
+    return {"model": m, "cols": cols, "kind": "hgb", "name": MODEL, "n_train": len(T), "train_end": T["target_date"].max()}
+
+
+def refit_starts(start, end, every: int | None) -> list[pd.Timestamp]:
+    s, e = pd.Timestamp(start), pd.Timestamp(end)
+    return [s] if every is None else list(pd.date_range(s, e, freq=f"{int(every)}D"))
+
+
+def backtest(G: pd.DataFrame, cols: list[str], start, end, every: int | None, window_days: int | None, h: int = 3, seed: int = 0):
+    """Forecast every open target day in [start, end] with the strategy. Returns (forecast table, cost summary)."""
+    starts = refit_starts(start, end, every)
+    ends = [s - pd.Timedelta(days=1) for s in starts[1:]] + [pd.Timestamp(end)]
+    t0 = time.perf_counter()
+    parts, fit, n_fits, rows_fitted, skipped = [], None, 0, 0, 0
+    for a, b in zip(starts, ends):
+        try:
+            fit = fit_window(G, cols, a, h, window_days, seed)
+            n_fits += 1
+            rows_fitted += fit["n_train"]
+        except ValueError:
+            skipped += 1
+            if fit is None:
+                continue                                   # nothing to forecast with yet
+        try:
+            parts.append(LM.predict_series(fit, G, a, b))
+        except ValueError:                                  # block without any open day
+            continue
+    out = pd.concat(parts) if parts else pd.DataFrame(columns=["store", "article", "target_date", "y", "forecast"])
+    cost = {"n_fits": n_fits, "skipped_refits": skipped, "rows_fitted": rows_fitted,
+            "mean_train_rows": rows_fitted / max(n_fits, 1), "seconds": time.perf_counter() - t0,
+            "fits_per_year": n_fits * 365.25 / max((pd.Timestamp(end) - pd.Timestamp(start)).days + 1, 1)}
+    return out, cost
