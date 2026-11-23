@@ -99,3 +99,11 @@ def pool(res: pd.DataFrame) -> pd.DataFrame:
                         "fits_per_year": g["fits_per_year"].mean(), "mean_train_rows": g["mean_train_rows"].mean(),
                         "seconds_per_series": g["seconds"].mean()})
     return out
+
+def choose(pooled_val: pd.DataFrame, tol: float = 0.005, max_bias: float = 0.10) -> tuple[str, pd.DataFrame]:
+    """Rule fixed before looking at the test year: among strategies with |BIAS| <= max_bias on validation, take those within `tol`
+    (0.5 points) of the best WMAPE and pick the cheapest one (fewest refits per year, then the smallest training set)."""
+    ok = pooled_val[pooled_val["BIAS"].abs() <= max_bias]
+    close = ok[ok["WMAPE"] <= ok["WMAPE"].min() + tol]
+    pick = close.sort_values(["fits_per_year", "mean_train_rows"]).index[0]
+    return pick, close
