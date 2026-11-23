@@ -302,6 +302,19 @@ def load_model(path: str):
     import joblib
     return joblib.load(path)
 
+
+@st.cache_data(show_spinner=False)
+def saved_predictions(path: str):
+    f = Path(path) / LD.PRED_FILE
+    if not f.exists():
+        return None
+    q = pd.read_parquet(f, columns=["store", "article", "target_date", "forecast"])
+    return q.assign(store=q["store"].astype(str), target_date=pd.to_datetime(q["target_date"]))
+
+
+page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)",
+                                 "Live forecast (week 5)"])
+
 if page.startswith("Store-article"):
     local_view()
     st.stop()
