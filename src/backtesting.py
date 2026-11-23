@@ -69,3 +69,24 @@ def backtest(G: pd.DataFrame, cols: list[str], start, end, every: int | None, wi
             "mean_train_rows": rows_fitted / max(n_fits, 1), "seconds": time.perf_counter() - t0,
             "fits_per_year": n_fits * 365.25 / max((pd.Timestamp(end) - pd.Timestamp(start)).days + 1, 1)}
     return out, cost
+
+
+def strategy_name(every: int | None, window_days: int | None) -> str:
+    kind = "static" if every is None else ("expanding" if window_days is None else "rolling")
+    freq = "never" if every is None else f"every {every} d"
+    return f"{kind} | {freq} | " + ("all history" if window_days is None else f"last {window_days} d")
+
+
+def run_grid(G: pd.DataFrame, cols: list[str], start, end, configs, h: int = 3, seed: int = 0) -> pd.DataFrame:
+    """One row per strategy: WMAPE, BIAS and the cost of the refits, on open days of [start, end]."""
+    from src.local_baselines import bias
+    from src.local_selection import wmape
+    rows = []
+    for every, win in configs:
+        out, cost = backtest(G, cols, start, end, every, win, h, seed)
+        rows.append({"strategy": strategy_name(every, win), "every": every, "window_days": win, "n_days": len(out),
+                     "WMAPE": wmape(out["y"], out["forecast"]) if len(out) else np.nan,
+                     "BIAS": bias(out["y"], out["forecast"]) if len(out) else np.nan,
+                     "abs_err": float((out["y"] - out["forecast"]).abs().sum()), "y_sum": float(out["y"].sum()),      # sums, so series can be pooled
+                     "f_sum": float(out["forecast"].sum()), **cost})
+    return pd.DataFrame(rows)
