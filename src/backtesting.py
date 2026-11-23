@@ -90,3 +90,12 @@ def run_grid(G: pd.DataFrame, cols: list[str], start, end, configs, h: int = 3, 
                      "abs_err": float((out["y"] - out["forecast"]).abs().sum()), "y_sum": float(out["y"].sum()),      # sums, so series can be pooled
                      "f_sum": float(out["forecast"].sum()), **cost})
     return pd.DataFrame(rows)
+
+def pool(res: pd.DataFrame) -> pd.DataFrame:
+    """Pool the series of every strategy (errors and sales summed first, as in Week 4): WMAPE, BIAS and the average cost per series."""
+    g = res.groupby("strategy", sort=False)
+    out = pd.DataFrame({"WMAPE": g["abs_err"].sum() / g["y_sum"].sum(),
+                        "BIAS": (g["f_sum"].sum() - g["y_sum"].sum()) / (g["f_sum"].sum() + g["y_sum"].sum()),
+                        "fits_per_year": g["fits_per_year"].mean(), "mean_train_rows": g["mean_train_rows"].mean(),
+                        "seconds_per_series": g["seconds"].mean()})
+    return out
