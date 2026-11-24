@@ -137,3 +137,63 @@ def windows(G: pd.DataFrame, start, end, years_back: int = 1) -> tuple[pd.DataFr
     off = pd.DateOffset(years=years_back)
     ref = U[(U["target_date"] >= s - off) & (U["target_date"] <= e - off)]
     return ref, cur
+
+
+def calibrate(G: pd.DataFrame, cols: list[str], start, end, window_days: int = 90, step: str = "MS") -> dict | None:
+    """Normal variation of a series: the median shift over the monitored features in every 90-day window ending at a month end of [start, end]
+    (the calibration year), each against the same days a year earlier. None if fewer than MIN_BASELINE_WINDOWS windows are testable."""
+    tl = timeline(G, cols, start, end, window_days, step)
+    sc = tl["median_size"].dropna()
+    if len(sc) < MIN_BASELINE_WINDOWS:
+        return None
+    return {"median": float(sc.median()), "max": float(sc.max()), "n_windows": int(len(sc))}
+
+
+def calibrated_status(score: float, base: dict | None) -> str:
+    """stable: within the normal range; moderate: above the highest normal value; major: above MAJOR_FACTOR times it."""
+    if base is None or pd.isna(score):
+        return "unknown"
+    return "stable" if score <= base["max"] else ("moderate" if score <= base["max"] * MAJOR_FACTOR else "major")
+
+
+def reference_year(G: pd.DataFrame, end, years_back: int = 1) -> pd.DataFrame:
+    """Open days of the 365 days up to the end of the reference window (the same day `years_back` years before `end`): the usual level of the series."""
+    U = usable_rows(G)
+    e = pd.Timestamp(end) - pd.DateOffset(years=years_back)
+    return U[(U["target_date"] > e - pd.Timedelta(days=365)) & (U["target_date"] <= e)]
+
+
+def check(G: pd.DataFrame, cols: list[str], start, end, years_back: int = 1, bins: int = 5, baseline: dict | None = None) -> dict:
+    """Full drift check of one series for the window [start, end]: feature table, target drift, verdict.
+    With a baseline (calibrate) the verdict is the calibrated one and `ratio` is the shift as a multiple of the normal shift;
+    the verdict of the fixed per-feature rule stays in summary['raw_status']."""
+    ref, cur = windows(G, start, end, years_back)
+    mon = monitored_columns(cols)
+    ry = reference_year(G, end, years_back)
+    ry = ry if len(ry) >= MIN_ROWS else None
+    t = feature_drift(ref, cur, mon, bins, scale_ref=ry)
+    tg = target_drift(ref, cur, scale_ref=ry)
+    sm = summarize(t, tg)
+    sm["raw_status"] = sm["status"]
+    if baseline is not None:
+        sm["status"] = calibrated_status(sm["median_size"], baseline)
+        sm["ratio"] = sm["median_size"] / baseline["median"] if baseline["median"] > 0 else np.nan
+        sm["normal_max"] = baseline["max"]
+    return {"table": t, "target": tg, "summary": sm, "n_ref": len(ref), "n_cur": len(cur)}
+
+
+def timeline(G: pd.DataFrame, cols: list[str], start, end, window_days: int = 90, step: str = "MS", years_back: int = 1,
+             baseline: dict | None = None) -> pd.DataFrame:
+    """Drift at the end of every month of [start, end]: the last `window_days` days up to that month end, each against the same days a year earlier.
+    (Single calendar months have only about 30 open days: too few for a stable verdict.)"""
+    rows = []
+    off = pd.tseries.frequencies.to_offset(step)
+    for a in pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq=step):
+        e = min(a + off - pd.Timedelta(days=1), pd.Timestamp(end))
+        res = check(G, cols, e - pd.Timedelta(days=window_days - 1), e, years_back)
+        s = res["summary"]
+        rows.append({"period": a, "window_end": e, "n_cur": res["n_cur"], "n_ref": res["n_ref"], "raw_status": s["status"],
+                     "status": calibrated_status(s["median_size"], baseline) if baseline is not None else s["status"], "share_flagged": s["share_flagged"],
+                     "median_size": s["median_size"], "max_size": s["max_size"], "target_size": s["target_size"],
+                     "ratio": s["median_size"] / baseline["median"] if baseline is not None and baseline["median"] > 0 else np.nan})
+    return pd.DataFrame(rows)
