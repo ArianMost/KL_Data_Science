@@ -92,3 +92,9 @@ def summarize(table: pd.DataFrame, target: dict | None = None) -> dict:
             "median_psi": float(ok["psi"].median()) if len(ok) else np.nan, "max_psi": float(ok["psi"].max()) if len(ok) else np.nan,
             "by_group": ok.groupby("group")["flagged"].mean().to_dict(), "target_psi": (target or {}).get("psi", np.nan),
             "target_flagged": bool((target or {}).get("flagged", False))}
+
+
+def target_drift(ref: pd.DataFrame, cur: pd.DataFrame, alpha: float = 0.01) -> dict:
+    r = psi_and_test(ref["y"], cur["y"])
+    r["flagged"] = bool(pd.notna(r["psi"]) and r["psi"] >= PSI_MODERATE and r["p_value"] < alpha)
+    return r
