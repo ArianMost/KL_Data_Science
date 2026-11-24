@@ -80,3 +80,15 @@ def feature_drift(ref: pd.DataFrame, cur: pd.DataFrame, cols: list[str], bins: i
     t["flagged"] = (t["psi"] >= PSI_MODERATE) & (t["p_value"] < alpha)
     t["level"] = [level(x) if f else ("n/a" if pd.isna(x) else "stable") for x, f in zip(t["psi"], t["flagged"])]
     return t.sort_values("psi", ascending=False, na_position="last").reset_index(drop=True)
+
+
+def summarize(table: pd.DataFrame, target: dict | None = None) -> dict:
+    """Dataset-level verdict. share = flagged features / testable features. Status: stable, moderate drift or major drift."""
+    ok = table[table["psi"].notna()]
+    share = float(ok["flagged"].mean()) if len(ok) else np.nan
+    major = float((ok["level"] == "major").mean()) if len(ok) else np.nan
+    status = "unknown" if pd.isna(share) else ("major" if share >= SHARE_MAJOR else ("moderate" if share >= SHARE_MODERATE else "stable"))
+    return {"status": status, "share_flagged": share, "share_major": major, "n_features": len(ok),
+            "median_psi": float(ok["psi"].median()) if len(ok) else np.nan, "max_psi": float(ok["psi"].max()) if len(ok) else np.nan,
+            "by_group": ok.groupby("group")["flagged"].mean().to_dict(), "target_psi": (target or {}).get("psi", np.nan),
+            "target_flagged": bool((target or {}).get("flagged", False))}
