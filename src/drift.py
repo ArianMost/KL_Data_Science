@@ -98,3 +98,13 @@ def target_drift(ref: pd.DataFrame, cur: pd.DataFrame, alpha: float = 0.01) -> d
     r = psi_and_test(ref["y"], cur["y"])
     r["flagged"] = bool(pd.notna(r["psi"]) and r["psi"] >= PSI_MODERATE and r["p_value"] < alpha)
     return r
+
+
+def windows(G: pd.DataFrame, start, end, years_back: int = 1) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(reference, current) rows of one series: open days whose target day is in [start, end], and the same calendar days years_back earlier."""
+    U = usable_rows(G)
+    s, e = pd.Timestamp(start), pd.Timestamp(end)
+    cur = U[(U["target_date"] >= s) & (U["target_date"] <= e)]
+    off = pd.DateOffset(years=years_back)
+    ref = U[(U["target_date"] >= s - off) & (U["target_date"] <= e - off)]
+    return ref, cur
