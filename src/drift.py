@@ -37,3 +37,46 @@ DISCRETE_MAX = 10                                 # up to this many distinct ref
 
 def monitored_columns(cols) -> list[str]:
     return [c for c in cols if feature_group(c) in MONITORED_GROUPS]
+
+
+def psi_and_test(ref, cur, bins: int = 5, eps: float = 1e-4) -> dict:
+    """PSI, the p-value of the test and which test was used. NaN where a feature has fewer than MIN_ROWS values or is constant in the reference."""
+    r, c = pd.Series(ref).dropna().to_numpy(float), pd.Series(cur).dropna().to_numpy(float)
+    out = {"psi": np.nan, "p_value": np.nan, "test": "", "n_ref": len(r), "n_cur": len(c)}
+    if len(r) < MIN_ROWS or len(c) < MIN_ROWS or np.unique(r).size < 2:
+        return out
+    vals = np.unique(r)
+    if vals.size <= DISCRETE_MAX:                                    # flags and few distinct values: the values are the bins
+        cats = np.union1d(vals, np.unique(c))
+        pr = np.array([(r == v).mean() for v in cats]); pc = np.array([(c == v).mean() for v in cats])
+        table = np.array([[(r == v).sum() for v in cats], [(c == v).sum() for v in cats]])
+        table = table[:, table.sum(axis=0) > 0]
+        p = stats.chi2_contingency(table)[1] if table.shape[1] > 1 else 1.0
+        out["test"] = "chi-square"
+    else:
+        edges = np.unique(np.quantile(r, np.linspace(0, 1, bins + 1)[1:-1]))
+        idx_r, idx_c = np.searchsorted(edges, r, side="right"), np.searchsorted(edges, c, side="right")
+        k = len(edges) + 1
+        pr = np.bincount(idx_r, minlength=k) / len(r); pc = np.bincount(idx_c, minlength=k) / len(c)
+        p = stats.ks_2samp(r, c).pvalue
+        out["test"] = "KS"
+    pr, pc = np.clip(pr, eps, None), np.clip(pc, eps, None)
+    out["psi"], out["p_value"] = float(((pc - pr) * np.log(pc / pr)).sum()), float(p)
+    return out
+
+
+
+def level(psi: float) -> str:
+    return "n/a" if pd.isna(psi) else ("major" if psi >= PSI_MAJOR else ("moderate" if psi >= PSI_MODERATE else "stable"))
+
+
+def feature_drift(ref: pd.DataFrame, cur: pd.DataFrame, cols: list[str], bins: int = 5, alpha: float = 0.01) -> pd.DataFrame:
+    """One row per feature: PSI, p-value, whether it is flagged, level, means in both windows."""
+    rows = []
+    for c in cols:
+        r = psi_and_test(ref[c], cur[c], bins)
+        rows.append({"feature": c, "group": feature_group(c), **r, "mean_ref": pd.Series(ref[c]).mean(), "mean_cur": pd.Series(cur[c]).mean()})
+    t = pd.DataFrame(rows)
+    t["flagged"] = (t["psi"] >= PSI_MODERATE) & (t["p_value"] < alpha)
+    t["level"] = [level(x) if f else ("n/a" if pd.isna(x) else "stable") for x, f in zip(t["psi"], t["flagged"])]
+    return t.sort_values("psi", ascending=False, na_position="last").reset_index(drop=True)
