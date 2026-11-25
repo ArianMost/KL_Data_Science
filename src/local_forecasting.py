@@ -1,3 +1,7 @@
+"""Week 4: helpers for the store-article level (local models, horizon T+3).
+
+Step 1 (this file so far): choose the 15 store-article combinations and check that they have enough sales.
+"""
 from __future__ import annotations
 
 import pandas as pd
@@ -75,7 +79,7 @@ def build_series(d: pd.DataFrame, store, article: str, start, end, store_days=No
     sales = a[~a["IS_NONPOSITIVE_QTY"]].groupby("DATE")["QUANTITY"].sum().reindex(cal)
     has_row = a.groupby("DATE").size().reindex(cal).fillna(0) > 0
     is_open = a.groupby("DATE")["IS_OPEN"].agg(lambda x: x.astype("boolean").all()).reindex(cal)
-    closed = ~cal.isin(store_days) | (is_open == False)  # noqa: E712
+    closed = ~cal.isin(store_days) | (is_open == False).fillna(False)  # noqa: E712  (a missing flag, i.e. no row for this article, is not a closure)
     out = pd.DataFrame({"sales": sales.fillna(0.0), "closed": closed.to_numpy(dtype=bool),
                         "no_row": (~has_row & ~closed).to_numpy(dtype=bool)}, index=cal)
     out.insert(0, "article", article)
