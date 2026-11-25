@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help venv install install-ml install-app app install-dev download data notebook lint format test clean clean-data crisis-check crisis-data crisis-report
+.PHONY: help venv install install-ml install-app app install-dev download data notebook lint format test clean clean-data crisis-check crisis-data crisis-report crisis-decay
 
 PYTHON ?= python3
 VENV   ?= .venv
@@ -63,6 +63,9 @@ crisis-data: ## Week 5 bonus: build data/crisis/processed/consolidated.parquet (
 
 crisis-report: ## Week 5 bonus: report on the built crisis dataset without rebuilding
 	$(BIN)/python -m src.crisis_build --report-only --out $(CRISIS_PROC)/consolidated.parquet --old-consolidated $(PROC)/consolidated.parquet
+
+crisis-decay: ## Week 5 bonus: drift and model decay on the crisis year (saved Week 4 models, unchanged)
+	$(BIN)/python -m src.crisis_decay --old $(PROC)/consolidated.parquet --new $(CRISIS_PROC)/consolidated.parquet --part1 $(PROC)/week4 --out $(CRISIS_PROC)
 
 notebook: ## Start JupyterLab
 	$(BIN)/jupyter lab notebooks/
