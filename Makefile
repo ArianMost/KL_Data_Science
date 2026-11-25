@@ -6,6 +6,8 @@ VENV   ?= .venv
 BIN    := $(VENV)/bin
 RAW    := data/raw
 PROC   := data/processed
+CRISIS_RAW  ?= data/crisis/raw
+CRISIS_PROC ?= data/crisis/processed
 
 # Set this to wherever the course provides the data, e.g.
 #   make download DATA_URL=https://.../kaufland_data.zip
@@ -48,6 +50,14 @@ check-data: ## Verify the 7 expected raw files exist
 data: ## Build data/processed/consolidated.parquet (needs src/build_dataset.py)
 	mkdir -p $(PROC)
 	$(BIN)/python -m src.build_dataset
+
+crisis-check: ## Week 5 bonus: compare the new raw tables with the original ones
+	$(BIN)/python -m src.crisis_check --orig $(RAW) --new $(CRISIS_RAW)
+
+crisis-data: ## Week 5 bonus: build data/crisis/processed/consolidated.parquet (original untouched)
+	mkdir -p $(CRISIS_PROC)
+	$(BIN)/python -m src.crisis_build --orig $(RAW) --new $(CRISIS_RAW) \
+		--out $(CRISIS_PROC)/consolidated.parquet --old-consolidated $(PROC)/consolidated.parquet
 
 notebook: ## Start JupyterLab
 	$(BIN)/jupyter lab notebooks/
