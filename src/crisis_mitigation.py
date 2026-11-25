@@ -169,8 +169,9 @@ def build_candidates(F: pd.DataFrame, cols: list[str], U: pd.DataFrame, warm, en
 
     r30, r7 = retrain(30), retrain(7)
     recal(r30); recal(r7)
-    round1 = list(tabs)
     h90, h180 = retrain(7, 90), retrain(7, 180)
     for b in (r7, h90, h180):
         recal(b, label=f"{b} + damped recalibration (56 d, half the correction)", **DAMPED)
+    # the rounds are named, not inferred: tables loaded from an earlier run may already hold round 2
+    round1 = ["unadjusted", "recalibrate 14 d", "recalibrate 28 d", "recalibrate 56 d", r30, f"{r30} + recalibrate 28 d", r7, f"{r7} + recalibrate 28 d"]
     return tabs, fits, round1, [k for k in tabs if k not in round1]
