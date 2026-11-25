@@ -23,20 +23,18 @@ MODEL = "boosting, Poisson, all features"
 MIN_ROWS = 60                      # fewer training days than this: the refit is skipped and the previous model keeps forecasting
 
 
-def grid(everys=(7, 30, 90), windows=(90, 180, 365, None)) -> list[tuple[int | None, int | None]]:
-    """Static model (the Week 4 set-up) plus every combination of refit frequency and window."""
-    return [(None, None)] + [(e, w) for e in everys for w in windows]
-
-
-def fit_window(G: pd.DataFrame, cols: list[str], first_target, h: int = 3, window_days: int | None = None, seed: int = 0) -> dict:
-    """Poisson boosting trained on the target days known when the forecast of `first_target` is made, optionally only the last `window_days`."""
+def fit_window(G: pd.DataFrame, cols: list[str], first_target, h: int = 3, window_days: int | None = None, seed: int = 0,
+               half_life_days: float | None = None) -> dict:
+    """Poisson boosting trained on the target days known when the forecast of `first_target` is made, optionally only the last `window_days`.
+    half_life_days: weight of a training day halves every this many days back from the last known target day (None = equal weights)."""
     cutoff = pd.Timestamp(first_target) - pd.Timedelta(days=h)
     T = usable_rows(G, cutoff)
     if window_days is not None:
         T = T[T["target_date"] > cutoff - pd.Timedelta(days=window_days)]
     if len(T) < MIN_ROWS:
         raise ValueError("not enough rows to train")
-    m = LM.make_estimator("hgb", "poisson", seed).fit(LM.design(T, cols, "hgb"), T["y"].clip(lower=0))
+    w = None if half_life_days is None else 0.5 ** ((cutoff - T["target_date"]).dt.days.clip(lower=0) / float(half_life_days)).to_numpy()
+    m = LM.make_estimator("hgb", "poisson", seed).fit(LM.design(T, cols, "hgb"), T["y"].clip(lower=0), sample_weight=w)
     return {"model": m, "cols": cols, "kind": "hgb", "name": MODEL, "n_train": len(T), "train_end": T["target_date"].max()}
 
 
@@ -45,7 +43,8 @@ def refit_starts(start, end, every: int | None) -> list[pd.Timestamp]:
     return [s] if every is None else list(pd.date_range(s, e, freq=f"{int(every)}D"))
 
 
-def backtest(G: pd.DataFrame, cols: list[str], start, end, every: int | None, window_days: int | None, h: int = 3, seed: int = 0):
+def backtest(G: pd.DataFrame, cols: list[str], start, end, every: int | None, window_days: int | None, h: int = 3, seed: int = 0,
+             half_life_days: float | None = None):
     """Forecast every open target day in [start, end] with the strategy. Returns (forecast table, cost summary)."""
     starts = refit_starts(start, end, every)
     ends = [s - pd.Timedelta(days=1) for s in starts[1:]] + [pd.Timestamp(end)]
@@ -53,7 +52,7 @@ def backtest(G: pd.DataFrame, cols: list[str], start, end, every: int | None, wi
     parts, fit, n_fits, rows_fitted, skipped = [], None, 0, 0, 0
     for a, b in zip(starts, ends):
         try:
-            fit = fit_window(G, cols, a, h, window_days, seed)
+            fit = fit_window(G, cols, a, h, window_days, seed, half_life_days)
             n_fits += 1
             rows_fitted += fit["n_train"]
         except ValueError:
@@ -77,6 +76,11 @@ def strategy_name(every: int | None, window_days: int | None) -> str:
     return f"{kind} | {freq} | " + ("all history" if window_days is None else f"last {window_days} d")
 
 
+def grid(everys=(7, 30, 90), windows=(90, 180, 365, None)) -> list[tuple[int | None, int | None]]:
+    """Static model (the Week 4 set-up) plus every combination of refit frequency and window."""
+    return [(None, None)] + [(e, w) for e in everys for w in windows]
+
+
 def run_grid(G: pd.DataFrame, cols: list[str], start, end, configs, h: int = 3, seed: int = 0) -> pd.DataFrame:
     """One row per strategy: WMAPE, BIAS and the cost of the refits, on open days of [start, end]."""
     from src.local_baselines import bias
@@ -91,6 +95,7 @@ def run_grid(G: pd.DataFrame, cols: list[str], start, end, configs, h: int = 3, 
                      "f_sum": float(out["forecast"].sum()), **cost})
     return pd.DataFrame(rows)
 
+
 def pool(res: pd.DataFrame) -> pd.DataFrame:
     """Pool the series of every strategy (errors and sales summed first, as in Week 4): WMAPE, BIAS and the average cost per series."""
     g = res.groupby("strategy", sort=False)
@@ -99,6 +104,7 @@ def pool(res: pd.DataFrame) -> pd.DataFrame:
                         "fits_per_year": g["fits_per_year"].mean(), "mean_train_rows": g["mean_train_rows"].mean(),
                         "seconds_per_series": g["seconds"].mean()})
     return out
+
 
 def choose(pooled_val: pd.DataFrame, tol: float = 0.005, max_bias: float = 0.10) -> tuple[str, pd.DataFrame]:
     """Rule fixed before looking at the test year: among strategies with |BIAS| <= max_bias on validation, take those within `tol`
