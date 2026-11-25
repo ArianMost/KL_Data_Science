@@ -195,5 +195,6 @@ def timeline(G: pd.DataFrame, cols: list[str], start, end, window_days: int = 90
         rows.append({"period": a, "window_end": e, "n_cur": res["n_cur"], "n_ref": res["n_ref"], "raw_status": s["status"],
                      "status": calibrated_status(s["median_size"], baseline) if baseline is not None else s["status"], "share_flagged": s["share_flagged"],
                      "median_size": s["median_size"], "max_size": s["max_size"], "target_size": s["target_size"],
-                     "ratio": s["median_size"] / baseline["median"] if baseline is not None and baseline["median"] > 0 else np.nan})
+                     "ratio": s["median_size"] / baseline["median"] if baseline is not None and baseline["median"] > 0 else np.nan,
+                     "limit_ratio": s["median_size"] / baseline["max"] if baseline is not None and baseline["max"] > 0 else np.nan})
     return pd.DataFrame(rows)
