@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help venv install install-ml install-dev download data notebook lint format test clean clean-data
+.PHONY: help venv install install-ml install-app app install-dev download data notebook lint format test clean clean-data crisis-check crisis-data crisis-report
 
 PYTHON ?= python3
 VENV   ?= .venv
@@ -13,7 +13,6 @@ CRISIS_PROC ?= data/crisis/processed
 #   make download DATA_URL=https://.../kaufland_data.zip
 # (zip containing the 7 parquet files, or a single .parquet per call)
 DATA_URL ?=
-MLFLOW_PORT ?= 5000
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -29,11 +28,14 @@ install: venv ## Install project + Jupyter (Week 1)
 install-ml: ## Add ML libraries (later weeks)
 	$(BIN)/pip install -e ".[ml]"
 
+install-app: ## Add Streamlit + Plotly (Week 2 dashboard)
+	$(BIN)/pip install -e ".[ml,app]"
+
 install-dev: ## Add pytest and ruff
 	$(BIN)/pip install -e ".[dev]"
 
 download: ## Download raw data into data/raw (needs DATA_URL=...)
-	@test -n "$(DATA_URL)" || (echo "Set DATA_URL, e.g. make download DATA_URAL=https://..." && exit 1)
+	@test -n "$(DATA_URL)" || (echo "Set DATA_URL, e.g. make download DATA_URL=https://..." && exit 1)
 	mkdir -p $(RAW)
 	curl -fL "$(DATA_URL)" -o $(RAW)/download.tmp
 	@if file $(RAW)/download.tmp | grep -qi zip; then \
@@ -59,11 +61,11 @@ crisis-data: ## Week 5 bonus: build data/crisis/processed/consolidated.parquet (
 	$(BIN)/python -m src.crisis_build --orig $(RAW) --new $(CRISIS_RAW) \
 		--out $(CRISIS_PROC)/consolidated.parquet --old-consolidated $(PROC)/consolidated.parquet
 
+crisis-report: ## Week 5 bonus: report on the built crisis dataset without rebuilding
+	$(BIN)/python -m src.crisis_build --report-only --out $(CRISIS_PROC)/consolidated.parquet --old-consolidated $(PROC)/consolidated.parquet
+
 notebook: ## Start JupyterLab
 	$(BIN)/jupyter lab notebooks/
-
-mlflow: ## Open the MLflow UI (week 3 runs), http://127.0.0.1:5000
-	$(BIN)/mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port $(MLFLOW_PORT)
 
 lint: ## Lint with ruff
 	$(BIN)/ruff check src
