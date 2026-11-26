@@ -19,6 +19,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src import forecast_dashboard as FD
+from src import drift as DR
 from src import live_forecast as LF
 from src import local_dashboard as LD
 
@@ -322,6 +323,34 @@ def live_predict(path: str, store: str, article: str, start: str, end: str) -> p
     return LF.live_table(fit, LF.is_pooled(mp), G, start, end, base)
 
 
+@st.cache_data(show_spinner="Checking for drift...")
+def live_drift(path: str, store: str, article: str, start: str, end: str, t0: str, t1: str):
+    """Drift of the inputs in [start, end] against the same days a year earlier, calibrated on the normal variation of the series
+    (validation year against the year before), plus a timeline over the whole test year."""
+    feats, meta, _ = load_live_inputs(path)
+    G = feats[(feats["store"] == store) & (feats["article"] == article)]
+    cols = [c for c in G.columns if c not in ("y", "target_date", "store", "article")]
+    val_end = pd.Timestamp(meta["test_start"]) - pd.Timedelta(days=1)
+    val_start = meta.get("val_start", val_end - pd.Timedelta(days=364))
+    base = DR.calibrate(G, cols, val_start, val_end)
+    return DR.check(G, cols, start, end, baseline=base), DR.timeline(G, cols, t0, t1, baseline=base), base
+
+
+DRIFT_WORDS = {"stable": "within the normal range", "moderate": "above the normal range", "major": "far above the normal range"}
+
+
+def drift_banner(res: dict, start, end) -> None:
+    """One visible line above the metrics: normal (green), above normal (amber), far above normal (red)."""
+    s = res["summary"]
+    if s["status"] == "unknown" or res["n_cur"] < DR.MIN_ROWS:
+        st.info(f"Drift check: not enough open days in the selected period ({res['n_cur']}) or no calibration for this series; pick at least 3 months of a series with two years of history.")
+        return
+    text = (f"**Input drift: {DRIFT_WORDS[s['status']]}.** The inputs moved by {s['median_size']:.0%} of their usual level against the same days a year earlier, "
+            f"{s['ratio']:.1f} times the normal year-on-year shift of this series (normal range: up to {s['normal_max']:.0%}). "
+            f"{s['share_flagged']:.0%} of the {s['n_features']} monitored features are individually flagged; sales themselves moved by {s['target_size']:.0%}.")
+    {"stable": st.success, "moderate": st.warning, "major": st.error}[s["status"]](text)
+
+
 def live_view() -> None:
     """Week 5, Part 1: the saved Week 4 models predict on demand for the chosen store, article and period."""
     st.title("Live forecast: the saved model predicts on demand")
@@ -369,6 +398,9 @@ def live_view() -> None:
         st.warning("No open days in this period.")
         st.stop()
 
+    drift_res, drift_tl, drift_base = live_drift(str(LOCAL_DIR), store, article, str(start), str(end), str(t0), str(t1))
+    drift_banner(drift_res, start, end)
+
     w = d_all.set_index("target_date")
     shut = w["status"] != "open"
     series = {"Actual": w["actual"].mask(shut), "Predicted T+3": w["forecast"].mask(shut)}
@@ -393,10 +425,44 @@ def live_view() -> None:
         st.caption(f"Check: the live forecast differs from the forecast saved by notebook 10 by at most {gap:.2g} {unit} per day"
                    + (" (same model, same features)." if gap < 1e-6 else " (not identical: the model file or the feature file was changed after notebook 10 ran)."))
     out = LD.export_frame(d_all, store, article)
-    with st.expander("Data and download"):
+    tab_drift, tab_data = st.tabs(["Drift monitor", "Data and download"])
+    with tab_drift:
+        s = drift_res["summary"]
+        t = drift_res["table"]
+        ok = t[t["size"].notna()].head(15).iloc[::-1]
+        if ok.empty:
+            st.info("Not enough data in the selected period or in the same days a year earlier to test the features.")
+        else:
+            colr = ok["level"].map({"major": COLORS[7], "moderate": COLORS["tuned"], "stable": COLORS["default"]})
+            bar = go.Figure(go.Bar(x=ok["size"], y=ok["feature"], orientation="h", marker_color=colr, customdata=ok[["group", "mean_ref", "mean_cur", "p_value"]].values,
+                                   hovertemplate="%{y}<br>shift %{x:.0%}<br>%{customdata[0]}<br>mean then %{customdata[1]:.2f}, now %{customdata[2]:.2f}<br>p = %{customdata[3]:.3g}<extra></extra>"))
+            bar.add_vline(x=DR.SIZE_MODERATE, line_dash="dot", line_color=COLORS["default"])
+            bar.add_vline(x=DR.SIZE_MAJOR, line_dash="dot", line_color=COLORS[7])
+            bar.update_layout(height=430, template="plotly_white", margin=dict(l=10, r=10, t=30, b=10), xaxis_title="Shift against the same days a year earlier, as a share of the usual level (dotted: 10% moderate, 25% major)", xaxis_tickformat=".0%",
+                              title="The 15 monitored features that moved most. Grey = not flagged, amber = moved 10 to 25%, red = more than 25%")
+            st.plotly_chart(bar)
+            st.caption("Groups, share of features flagged: " + ", ".join(f"{k} {v:.0%}" for k, v in s["by_group"].items()) + ". "
+                       "Lags and rolling means move together, so a level shift flags many of them at once: read the groups, not the count of features.")
+        tl = drift_tl[drift_tl["median_size"].notna()]
+        if not tl.empty:
+            tfig = go.Figure(go.Bar(x=tl["window_end"], y=tl["median_size"], marker_color=tl["status"].map({"major": COLORS[7], "moderate": COLORS["tuned"], "stable": COLORS[2], "unknown": COLORS["default"]}),
+                                    hovertemplate="90 days up to %{x|%d.%m.%Y}<br>median shift %{y:.0%} of the usual level<extra></extra>"))
+            if drift_base is not None:
+                tfig.add_hline(y=drift_base["max"], line_dash="dot", line_color=COLORS["tuned"], annotation_text="normal range ends")
+                tfig.add_hline(y=drift_base["max"] * DR.MAJOR_FACTOR, line_dash="dot", line_color=COLORS[7], annotation_text="far above normal")
+            tfig.update_layout(height=280, template="plotly_white", margin=dict(l=10, r=10, t=30, b=10), yaxis_tickformat=".0%", yaxis_title="median shift",
+                               title="Over the whole test year: the 90 days up to each month end against the same days a year earlier")
+            st.plotly_chart(tfig)
+        st.caption("Reference = the same calendar days one year earlier, so the season does not count as drift. A feature is flagged when its distribution moved by at least 10% of its usual level (percentage points for flags) "
+                   "and a two-sample test (Kolmogorov-Smirnov, or chi-square for flags) is significant at 1%. Between two years these inputs always differ by 10 to 40%, so the dataset verdict "
+                   "compares the median shift with this series' normal range: the same measure in the validation year against the year before. Above its highest value = above normal, "
+                   "above 1.5 times it = far above normal. Drift is a warning about the inputs, not proof that the forecast got worse: compare with the error in the chart above.")
+        with st.expander("Table of all monitored features"):
+            st.dataframe(t.drop(columns=["test"]).round(3), hide_index=True)
+    with tab_data:
         st.dataframe(out, hide_index=True)
-    st.download_button("Download the selected data (.csv)", out.to_csv(index=False).encode("utf-8"),
-                       file_name=f"live_t3_{store}_{article.split()[0].lower()}_{start:%Y%m%d}_{end:%Y%m%d}.csv", mime="text/csv")
+        st.download_button("Download the selected data (.csv)", out.to_csv(index=False).encode("utf-8"),
+                           file_name=f"live_t3_{store}_{article.split()[0].lower()}_{start:%Y%m%d}_{end:%Y%m%d}.csv", mime="text/csv")
 
 
 page = st.sidebar.radio("View", ["Demand clusters (week 2)", "Demand forecast (week 3)", "Store-article forecast T+3 (week 4)",
