@@ -153,7 +153,7 @@ The view **Live forecast (week 5)** in the sidebar of `app.py` loads the saved W
 ### Bonus: crisis simulation
 
 - **New data:** the year after ours, 01.03.2026 to 28.02.2027, with no overlap with the original data. The cause of the change is unknown.
-- **Decay:** the saved Week 4 models score the new year unchanged. 13 of the 15 series can be scored; two series of store 2250 have no sales in the crisis year.
+- **Decay:** the saved Week 4 models score the new year unchanged. 13 of the 15 series can be scored.
 - **Drift:** the monitor from Part 2, applied to the crisis year.
 - **Repair candidates:** recalibration of the level from recent errors, retraining on all history known so far, both together, and (round 2, exploratory) recency weights and a damped recalibration.
 - **Proof:** the first 91 days of the new year (13 whole weeks) choose the repair with the Part 3 rule. The remaining days score it. Round 2 was designed after seeing round 1, so its gains are optimistic and reported separately. A weekly block bootstrap gives an interval for the gain.
@@ -166,7 +166,7 @@ The view **Live forecast (week 5)** in the sidebar of `app.py` loads the saved W
 - **Pooled** values sum errors and sales over the series first, so large series weigh more.
 - Metrics are computed on **open days** only. Closed or not-offered days are shown as gaps and not scored.
 - **Horizon:** T+3 in Weeks 4 and 5. Day t+3 is forecast from the features known on day t.
-- **Model:** histogram gradient boosting with Poisson loss, 46 features, one model per store-article series (store 2250 opened on 26.02.2025 and uses a pooled model).
+- **Model:** histogram gradient boosting with Poisson loss, 46 features, one model per store-article series.
 - **Split:** training until 28.02.2025, validation year 01.03.2024 to 28.02.2025 for choices, test year 01.03.2025 to 28.02.2026, used once.
 - **Leakage:** every forecast uses only information available on its origin day. This is checked in tests.
 
