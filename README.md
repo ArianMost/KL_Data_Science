@@ -2,8 +2,6 @@
 
 A five-week data science project on daily sales of fresh fruit and vegetables in Kaufland Czech stores. It goes from raw tables to a monitored forecasting service: data consolidation, clustering, aggregated and store-level forecasting, a live dashboard, drift detection, a retraining plan and a crisis simulation.
 
-Team: KA, Linh, Arian, Aymene.
-
 ## Contents
 
 1. [Results at a glance](#results-at-a-glance)
